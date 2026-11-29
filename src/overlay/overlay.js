@@ -4,7 +4,9 @@
   const root = document.documentElement;
 
   let S = null;                 // ajustes
-  let lines = [];               // [{t,text}]
+  let lines = [];               // [{t,text}] (ya recolocadas si el modo inteligente midió la canción)
+  let rawLines = [];            // la letra tal como vino de la fuente
+  let retimeList = null;        // [{t, t2, dur}] del modo inteligente
   let els = [];                 // elementos .line
   let words = [];               // por línea: [{el, start, len}] y total de caracteres
   let songOffset = 0;           // ajuste recordado para la canción actual (ms)
@@ -68,7 +70,7 @@
       div.className = 'line';
       const span = document.createElement('span');
       span.className = 't';
-      const info = { list: [], total: 0, real: false, fillMs: 0, realWords: null, learned: learned.get(l.t) || null };
+      const info = { list: [], total: 0, real: false, fillMs: 0, realWords: null, learned: (l._dur ? { lead: 0, dur: l._dur } : learned.get(l.t)) || null };
       const addWord = (txt, extra) => {
         const ws = document.createElement('span');
         ws.className = 'w';
@@ -244,6 +246,21 @@
   }
 
   // ---------- eventos ----------
+  /** Coloca cada línea donde el modo inteligente midió que empieza la voz (y con su duración medida). */
+  function applyRetime(arr) {
+    if (!retimeList || !retimeList.length || !arr || !arr.length) return arr;
+    const m = new Map(retimeList.map((r) => [r.t, r]));
+    return arr.map((l) => {
+      const r = m.get(l.t);
+      return r ? { ...l, t: r.t2, _dur: r.dur || 0 } : l;
+    }).sort((a, b) => a.t - b.t);
+  }
+
+  window.api.onRetime((d) => {
+    retimeList = (d && d.list && d.list.length) ? d.list : null;
+    if (rawLines.length) setLines(applyRetime(rawLines));
+  });
+
   window.api.onSettings(applySettings);
 
   window.api.onTrack((t) => {
@@ -254,11 +271,14 @@
     const key = t.title + '|' + t.artist + '|' + (t.demo ? 'd' : '');
     if (t.lyricsState === 'found' && t.lyrics) {
       if (key !== prevKey || prevState !== 'found') {
-        setLines(t.lyrics);
+        rawLines = t.lyrics;
+        retimeList = t.retime || null;
+        setLines(applyRetime(rawLines));
         if (t.backup && !t.approx && !t.demo) toast('Letra de respaldo (YouTube Music no respondió): puede ir desfasada', 5000);
         else if (t.approx && !t.demo) toast('Letra de otra versión: puede ir desfasada. Ajusta con Ctrl+Alt+← / →', 5000);
       }
     } else if (t.lyricsState === 'none') {
+      rawLines = []; retimeList = null;
       showMessage('♪  Sin letra sincronizada para esta canción');
     } else {
       setLines([]);

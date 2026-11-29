@@ -237,8 +237,8 @@ function onSample(s) {
     state.track = { active: !!key, title: s.title || '', artist: s.artist || '', album: s.album || '', app: s.app || '', lyricsState: key ? 'loading' : 'idle', lyrics: null, approx: false, lyricsDuration: 0 };
     state.songKey = key ? OffsetStore.keyFor(s.artist, s.title) : '';
     state.songOffsetMs = state.songKey ? offsets.get(state.songKey) : 0;
+    state.track.retime = null;
     if (smartMgr) smartMgr.onTrackStart(state.songKey);
-    state.track.fills = smartMgr ? smartMgr.fillsFor(state.songKey) : null;
     emitTrack();
     if (key) loadLyricsFor(s, key);
   } else {
@@ -345,7 +345,7 @@ function setOffset(ms) {
 /** Al encender o apagar el modo inteligente, se aplica a la canción que ya está sonando. */
 function applySmartMode(on) {
   if (!smartMgr) return;
-  if (!on) { smartMgr.stop(); return; }
+  if (!on) { smartMgr.stop(); state.track.retime = null; broadcast('retime', { list: [] }); return; }
   if (!state.songKey) return;
   smartMgr.onTrackStart(state.songKey);
   if (state.track && state.track.lyrics) smartMgr.onLyrics(state.songKey, timing.cleanIntro(state.track.lyrics));
@@ -404,23 +404,16 @@ app.whenReady().then(() => {
   offsets = new OffsetStore(path.join(app.getPath('userData'), 'song-offsets.json'));
   smartMgr = new SmartManager({ BrowserWindow, session, desktopCapturer, ipcMain }, {
     dir: app.getPath('userData'),
-    log: (m) => { state.logs.push(new Date().toISOString().slice(11, 19) + ' ' + String(m)); if (state.logs.length > 40) state.logs.shift(); },
+    log: (msg) => { state.logs.push(new Date().toISOString().slice(11, 19) + ' ' + String(msg)); if (state.logs.length > 40) state.logs.shift(); },
     hasManual: (k) => offsets.has(k),
     getOffset: (k) => offsets.get(k),
     enabled: () => !!store.get().smartMode,
-    fills: (k, f) => {
+    retime: (k, list) => {
       if (state.songKey !== k) return;
-      state.track.fills = f;
-      broadcast('fills', { fills: f });
-    },
-    apply: (k, ms, info) => {
-      if (state.songKey !== k) return;
-      state.songOffsetMs = ms; offsets.set(k, ms);
-      broadcast('offset', { songOffsetMs: ms, toast: false });
-      const text = (info && info.revert)
-        ? 'Modo inteligente: ajuste deshecho (las medidas no coincidían)'
-        : `Modo inteligente: letras ajustadas ${ms > 0 ? '+' : ''}${ms} ms para esta canción`;
-      broadcast('toast', { text, ms: 4500 });
+      const n = list && list.length ? list.length : 0;
+      state.track.retime = n ? list : null;
+      broadcast('retime', { list: n ? list : [] });
+      broadcast('toast', { text: n ? `Modo inteligente: letra ajustada a esta canción (${n} líneas)` : 'Modo inteligente: ajuste deshecho', ms: 4000 });
     }
   });
   registerIpc();

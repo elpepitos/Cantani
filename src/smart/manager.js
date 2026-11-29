@@ -1,38 +1,39 @@
 /**
- * Modo inteligente (experimental, desactivado por defecto). Escucha el audio del sistema mientras suena una canción nueva y:
- *  1) busca cuándo entra la voz y, si está MUY seguro, ajusta la sincronía de ESA canción (nunca pisa un ajuste a mano);
- *  2) aprende cuándo empieza y termina de cantarse cada línea, para que el relleno karaoke siga a la voz real
- *     (útil sobre todo en canciones lentas). Lo aprendido se guarda y se usa las próximas veces que suene.
+ * Modo inteligente (en pruebas, desactivado por defecto).
+ *
+ * Escucha el audio del sistema mientras suena una canción, detecta en qué momentos canta alguien y empareja
+ * esos tramos con las líneas de la letra. Con eso RECOLOCA cada línea donde de verdad se canta (no un simple
+ * desplazamiento: también sirve cuando la letra es de otra grabación, con otro ritmo) y mide cuánto dura cada
+ * línea, que es lo que usa el relleno karaoke.
+ *
+ * Reglas: nunca pisa un ajuste hecho a mano; todo lo que aplica queda a prueba y se deshace solo si las
+ * mediciones siguientes lo contradicen; y lo que confirma se guarda para las próximas veces que suene.
  */
 const fs = require('fs');
 const path = require('path');
-const { analyze, median } = require('./onset');
-const { voiceSegments, matchLines } = require('./align');
+const { median } = require('./onset');
+const { voiceSegments, matchLines, retime } = require('./align');
 
-const OFFSET_STAGE_MS = 45000;           // tiempo máximo para el ajuste rápido del arranque
-const ALIGN_STAGE_MS = 10 * 60 * 1000;   // se sigue intentando alinear mientras dure la canción
 const MAX_CAPTURE_MS = 12 * 60 * 1000;   // tope de seguridad por canción
 const RETRY_AFTER_MS = 7 * 24 * 3600 * 1000;
 const SOFT_TRIES = 3;                    // un resultado no concluyente se reintenta las próximas veces que suene
-const GOOD_COVERAGE = 0.7;               // si ya hay tanto aprendido, no se vuelve a escuchar
-const MIN_FILL_COVERAGE = 0.5;           // por debajo de esto el relleno medido no es fiable: se usa el de siempre
-const MIN_FILL_LINES = 8;
-const VERIFY_TOL_MS = 400;               // cuánto puede variar una medición posterior sin considerarse contradicción
+const MIN_HOPS = 1250;                   // ~25 s de audio antes del primer intento
+const STEP_HOPS = 350;                   // se vuelve a intentar cada ~7 s de audio nuevo
+const CONFIRM_TOL_MS = 300;              // dos medidas que coinciden dentro de esto se confirman
+const DOUBT_TOL_MS = 400;                // si se separan más que esto dos veces, se deshace
 
 class SmartManager {
   /**
    * electron: { BrowserWindow, session, desktopCapturer, ipcMain }
-   * opts: { dir, log(msg), hasManual(key), getOffset(key), apply(key, ms, info), enabled() }
+   * opts: { dir, log(msg), hasManual(key), getOffset(key), enabled(), retime(key, lista) }
    */
   constructor(electron, opts) {
     this.e = electron; this.o = opts;
-    this.file = path.join(opts.dir, 'smart-analysis-v4.json');
-    this.fillsFile = path.join(opts.dir, 'smart-fills-v4.json');
+    this.file = path.join(opts.dir, 'smart-retime-v5.json');
     this.db = this._load(this.file);
-    this.fills = this._load(this.fillsFile);
     this.win = null;
     this.s = null;
-    this.offsetNote = ''; this.learnNote = ''; this.status = 'inactivo';
+    this.note = ''; this.status = 'inactivo';
     this.handlerSet = false;
     const ipc = electron.ipcMain;
     ipc.on('smart:hops', (ev, d) => this._onHops(ev, d));
@@ -47,58 +48,40 @@ class SmartManager {
   }
 
   _load(f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) || {}; } catch { return {}; } }
-  _save(f, obj) { try { fs.writeFileSync(f, JSON.stringify(obj)); } catch { /* sin permisos */ } }
+  _save() { try { fs.writeFileSync(this.file, JSON.stringify(this.db)); } catch { /* sin permisos */ } }
   _mine(ev) { return this.win && !this.win.isDestroyed() && ev.sender === this.win.webContents; }
 
   describe() {
-    const parts = [this.o.enabled() ? 'activado' : 'desactivado', this.status];
-    if (this.offsetNote) parts.push('arranque: ' + this.offsetNote);
-    if (this.learnNote) parts.push('relleno: ' + this.learnNote);
-    return parts.join(' · ');
+    return [this.o.enabled() ? 'activado' : 'desactivado', this.status, this.note].filter(Boolean).join(' · ');
   }
 
-  /** Relleno aprendido de esta canción (solo con el modo activado). */
-  fillsFor(key) {
-    if (!this.o.enabled() || !key) return null;
-    const f = this.fills[key];
-    if (!f || !f.fills || f.fills.length < MIN_FILL_LINES || f.coverage < MIN_FILL_COVERAGE) return null;
-    return f.fills;
-  }
-
-  /** Canción nueva: cierra (y aprende de) la anterior y decide si merece la pena escuchar esta. */
+  /** Canción nueva: aplica lo que ya se sabe de ella y decide si hace falta escuchar. */
   onTrackStart(key) {
     this._finish();
-    this.offsetNote = ''; this.learnNote = '';
+    this.note = '';
     if (!this.o.enabled() || !key) { this.status = this.o.enabled() ? 'sin canción' : 'inactivo'; return; }
     const prev = this.db[key];
-    // Solo un resultado firme (ajuste puesto, o "ya iba bien") bloquea; lo demás se reintenta unas pocas veces
-    const firm = prev && (prev.applied === true || prev.reason === 'ya va bien');
-    const blocked = prev && (firm ? Date.now() - prev.at < RETRY_AFTER_MS : (prev.fails || 1) >= SOFT_TRIES);
-    const needOffset = !this.o.hasManual(key) && !blocked;
-    const f = this.fills[key];
-    const needFills = !(f && f.coverage >= GOOD_COVERAGE && f.fills.length >= MIN_FILL_LINES);
-    if (prev) this.offsetNote = prev.applied ? `${prev.offsetMs} ms (ya analizada)` : `sin cambios (${prev.reason})`;
-    else if (this.o.hasManual(key)) this.offsetNote = 'omitido (ajuste a mano)';
-    if (f) this.learnNote = `${f.fills.length} líneas aprendidas (${Math.round(f.coverage * 100)} %)`;
-    if (!needOffset && !needFills) { this.status = 'canción ya aprendida'; return; }
-    this.s = { key, startedAt: Date.now(), hops: [], log: [], lines: null, firstLineMs: null, needOffset, needAlign: needOffset, alignedAt: 0, alignHist: [], applied: null, confirms: 0, doubts: 0, learnedAt: 0, sent: 0, needFills, done: false };
+    if (this.o.hasManual(key)) { this.status = 'en pausa'; this.note = 'respetando tu ajuste a mano'; return; }
+    if (prev && prev.applied && prev.list && prev.list.length) {
+      this.o.retime(key, prev.list);                       // ya medida otra vez: se aplica al momento
+      this.note = `letra recolocada: ${prev.list.length} líneas${prev.escala ? ` (ritmo ${prev.escala})` : ''}`;
+      if (Date.now() - prev.at < RETRY_AFTER_MS) { this.status = 'ya medida'; return; }
+    }
+    const firm = prev && prev.applied === true;
+    if (prev && !firm && (prev.fails || 1) >= SOFT_TRIES) { this.status = 'no se pudo medir'; return; }
+    this.s = { key, startedAt: Date.now(), hops: [], log: [], lines: null, applied: null, confirms: 0, doubts: 0, lastN: 0, done: false, lastPos: null, at: 0 };
     this.status = 'arrancando captura';
     this._openWindow();
   }
 
   /** Letras listas (ya sin la intro que no se canta). */
   onLyrics(key, lines) {
-    const s = this.s;
-    if (!s || s.key !== key) return;
-    s.lines = lines || [];
-    const first = s.lines.find((l) => l.text && /[\p{L}\p{N}]/u.test(l.text));
-    s.firstLineMs = first ? first.t : null;
-    if (s.needOffset && (s.firstLineMs == null || s.firstLineMs > 40000)) s.needOffset = false;   // sin primera línea útil: solo la alineación completa
-    this._maybeAnalyzeOffset();
-    this._checkDone();
+    const prev = this.db[key];
+    if (prev && prev.applied && prev.list && prev.list.length && this.o.enabled() && !this.o.hasManual(key)) this.o.retime(key, prev.list);
+    if (this.s && this.s.key === key) this.s.lines = lines || [];
   }
 
-  /** Posición de la canción en cada lectura: sirve para pasar la hora de cada fragmento de audio a posición de la canción. */
+  /** Posición de la canción en cada lectura: convierte la hora de cada medida en posición de la canción. */
   onPosition(now, posMs, playing) {
     const s = this.s;
     if (!s || s.done) return;
@@ -111,46 +94,28 @@ class SmartManager {
     }
     s.lastPos = posMs;
     s.log.push({ t: now, c: posMs - now, pl: !!playing });
-    if (s.log.length > 4000) s.log.shift();
-    if (s.needOffset && playing) {                      // un salto de posición estropea solo el ajuste rápido del arranque
-      const recent = s.log.filter((x) => x.pl).slice(-12);
-      if (recent.length >= 10) {
-        const c = median(recent.map((x) => x.c));
-        if (Math.abs(recent[recent.length - 1].c - c) > 1500) s.needOffset = false;
-      }
-    }
-    if (s.needOffset && now - s.startedAt > OFFSET_STAGE_MS) s.needOffset = false;
-    if (s.needAlign && now - s.startedAt > ALIGN_STAGE_MS) this._giveUpAlign();
-    if (now - s.startedAt > MAX_CAPTURE_MS) { this._finish(); return; }
-    this._checkDone();
+    if (s.log.length > 6000) s.log.shift();
+    if (now - s.startedAt > MAX_CAPTURE_MS) this._finish();
   }
 
   stop() { this._finish(); }
 
-  /** Datos medidos (para depurar con audio real): posición, nivel de voz y nivel total, más la letra usada. */
+  /** Datos medidos (para depurar con audio real): nivel de voz y nivel total, más los tiempos de la letra. */
   dump() {
     const s = this.s || this.last;
     if (!s || !s.hops || s.hops.length < 50) return null;
     const hops = this._toHops(s);
     if (!hops.length) return null;
     return {
-      key: s.key,
-      offsetMs: this.o.getOffset(s.key),
+      key: s.key, offsetMs: this.o.getOffset(s.key), hopMs: 20,
       lines: (s.lines || []).map((l) => ({ t: l.t, n: (l.text || '').length })),   // solo tiempos y longitud, sin la letra
-      hopMs: 20,
-      p0: Math.round(hops[0].p),
+      p: hops.map((h) => Math.round(h.p)),
       v: hops.map((h) => Math.round(2000 * Math.log10(h.v + 1e-5)) / 100),         // dB con 2 decimales
-      a: hops.map((h) => Math.round(2000 * Math.log10(h.a + 1e-5)) / 100),
-      p: hops.map((h) => Math.round(h.p))
+      a: hops.map((h) => Math.round(2000 * Math.log10(h.a + 1e-5)) / 100)
     };
   }
 
   // ---- interno ----
-  _checkDone() {
-    const s = this.s;
-    if (s && !s.done && !s.needOffset && !s.needAlign && !s.needFills) this._finish();
-  }
-
   _openWindow() {
     const { BrowserWindow, session } = this.e;
     if (!this.s) return;
@@ -185,7 +150,7 @@ class SmartManager {
     if (!s || s.done || !this._mine(ev) || !d || !Array.isArray(d.v)) return;
     const n = d.v.length;
     for (let i = 0; i < n; i++) s.hops.push({ t: d.at - (n - 1 - i) * 20 - 20, v: d.v[i], a: d.a[i] });
-    this._maybeAnalyzeOffset();
+    this._analyze();
   }
 
   /** Desfase constante (posición de la canción - hora de pared) cerca de la hora t, solo con lecturas en reproducción. */
@@ -229,99 +194,75 @@ class SmartManager {
     this.status = s.needFills ? 'aprendiendo el relleno' : 'terminado';
   }
 
-  _maybeAnalyzeOffset() {
+
+  /** Analiza lo escuchado: detecta los tramos de voz, los empareja con la letra y recoloca las líneas. */
+  _analyze() {
     const s = this.s;
-    if (!s || s.done || !(s.needOffset || s.needAlign || s.needFills) || !s.lines || s.hops.length < 100 || s.log.length < 8) return;
-    const live = this.o.enabled() && !this.o.hasManual(s.key);
-    // 1) Ajuste rápido: entrada de la voz frente a la primera línea (solo si hay calma antes de cantar)
-    if (s.needOffset && s.firstLineMs != null) {
-      const hops = this._toHops(s);
-      if (hops.length && hops[hops.length - 1].p >= s.firstLineMs + 1200) {
-        const res = analyze(hops, s.firstLineMs);
-        this.o.log(`modo inteligente (arranque): ${JSON.stringify(res)}`);
-        s.needOffset = false;
-        if (res.apply && live) { this.o.apply(s.key, res.offsetMs, res); this._decide(s, { applied: true, offsetMs: res.offsetMs, confidence: res.confidence }, `aplicado ${res.offsetMs} ms (confianza ${res.confidence})`); return; }
-        if (res.reason === 'ya va bien') { this._decide(s, { applied: false, reason: 'ya va bien' }, 'sin cambios (ya iba bien)'); return; }
-      }
-    }
-    // 2) Alineación por tramos de voz: se detecta dónde canta alguien y se empareja con las líneas.
-    //    Da el desfase de la canción y, de paso, la duración real de cada línea para el karaoke.
-    if ((s.needAlign || s.needFills) && s.hops.length - s.alignedAt >= 350 && s.hops.length >= 1250) {
-      s.alignedAt = s.hops.length;
-      const hops = this._toHops(s);
-      const segs = voiceSegments(hops);
-      const res = matchLines(segs, s.lines);
-      this.o.log(`modo inteligente (voz): tramos ${segs.length} · ${JSON.stringify({ off: res.offsetMs, cob: res.coverage, sep: res.sep, res: res.residualMs, conf: res.confidence, no: res.reason })}`);
-      s.lastMatch = res.apply ? res : null;
-      if (!s.needAlign) { this._sendFills(s, res); return; }   // el desfase ya está decidido: solo se sigue midiendo el relleno
-      if (s.applied) { this._verify(s, res); this._sendFills(s, res); return; }
-      if (res.apply && live) {
-        s.applied = { ms: res.offsetMs, confidence: res.confidence };
-        this.o.apply(s.key, res.offsetMs, res);
-        this._sendFills(s, res);
-        this.offsetNote = `probando ${res.offsetMs} ms (confianza ${res.confidence})`;
-        this.status = 'comprobando el ajuste';
-        return;
-      }
-      if (res.apply && !live) { this._sendFills(s, res); this._decide(s, { applied: false, reason: 'ajuste a mano' }, `medido ${res.offsetMs} ms (respetando tu ajuste)`); return; }
-      if (Math.abs(res.offsetMs || 0) < 150 && res.coverage >= 0.6) { this._sendFills(s, res); this._decide(s, { applied: false, reason: 'ya va bien' }, 'sin cambios (ya iba bien)'); return; }
-      this.offsetNote = `buscando… (${res.reason || 'sin datos'})`;
-    }
-  }
+    if (!s || s.done || !s.lines || !s.lines.length) return;
+    if (s.hops.length < MIN_HOPS || s.hops.length - s.at < STEP_HOPS || s.log.length < 8) return;
+    s.at = s.hops.length;
+    const hops = this._toHops(s);
+    if (hops.length < MIN_HOPS) return;
+    const segs = voiceSegments(hops);
+    const res = matchLines(segs, s.lines);
+    this.o.log(`modo inteligente: tramos ${segs.length} · ${JSON.stringify({ off: res.offsetMs, cob: res.coverage, sep: res.sep, res: res.residualMs, esc: res.escala, no: res.reason })}`);
+    if (!res.apply) { this.note = `buscando… (${res.reason || 'sin datos'})`; return; }
+    const list = retime(res, s.lines);
+    if (list.length < 8) { this.note = 'buscando… (pocas líneas)'; return; }
+    const medidas = list.filter((x) => x.medido).length;
 
-  /** Manda al overlay la duración medida de cada línea, para que el relleno karaoke siga a la voz. */
-  _sendFills(s, res) {
-    if (!this.o.fills || !res || !res.matched || !s.needFills) return;
-    const off = this.o.getOffset(s.key);
-    const fills = [];
-    res.matched.forEach((x, i) => {
-      if (x.dentro) return;
-      const sig = res.matched[i + 1];
-      // un tramo puede abarcar dos versos seguidos: la línea no puede durar más que hasta la siguiente
-      const tope = sig ? sig.s - x.s - 120 : Infinity;
-      const dur = Math.round(Math.min(x.e - x.s, tope));
-      if (dur < 300) return;
-      fills.push({ t: x.t, lead: Math.round((x.s + off - x.t) / 10) * 10, dur });
-    });
-    if (fills.length < MIN_FILL_LINES || fills.length <= s.sent) return;
-    s.sent = fills.length;
-    const coverage = res.lines ? fills.length / res.lines : 0;
-    this.o.fills(s.key, fills);
-    this.fills[s.key] = { at: Date.now(), coverage: +coverage.toFixed(2), fills };
-    this._save(this.fillsFile, this.fills);
-    this.learnNote = `${fills.length} líneas medidas (${Math.round(coverage * 100)} %)`;
-  }
-
-  /**
-   * Comprueba un ajuste ya aplicado con audio nuevo. Dos mediciones que lo contradigan lo deshacen:
-   * así una coincidencia casual no deja una canción peor de como estaba.
-   */
-  _verify(s, res) {
-    const ap = s.applied;
-    if (this.o.getOffset(s.key) !== ap.ms) { s.needAlign = false; this.offsetNote = `aplicado ${ap.ms} ms (lo cambiaste tú)`; return; }  // el usuario lo tocó: no se insiste
-    if (!Number.isFinite(res.offsetMs) || !Number.isFinite(res.z)) return;
-    if (Math.abs(res.offsetMs - ap.ms) <= VERIFY_TOL_MS) {
-      s.confirms++; s.doubts = 0;
-      this.offsetNote = `aplicado ${ap.ms} ms (confirmado ${s.confirms}/2)`;
-      if (s.confirms >= 2) this._decide(s, { applied: true, offsetMs: ap.ms, confidence: ap.confidence }, `aplicado ${ap.ms} ms (comprobado)`);
+    if (!s.applied) {                                  // primera vez: se aplica a prueba
+      s.applied = { list, res };
+      this.o.retime(s.key, list);
+      this.note = `probando: ${medidas} líneas medidas${res.escala ? ` (ritmo ${res.escala})` : ''}`;
+      this.status = 'comprobando el ajuste';
       return;
     }
-    s.doubts++;
-    this.offsetNote = `comprobando… (la nueva medida dice ${res.offsetMs} ms)`;
-    if (s.doubts >= 2) {
-      this.o.apply(s.key, 0, { revert: true });
-      s.applied = null;
-      this._decide(s, { applied: false, reason: 'medidas contradictorias' }, 'deshecho (las medidas no coincidían)');
+    // comprobación: la nueva medida debe decir casi lo mismo que la aplicada
+    const antes = new Map(s.applied.list.map((x) => [x.t, x.t2]));
+    const difs = list.filter((x) => antes.has(x.t)).map((x) => Math.abs(x.t2 - antes.get(x.t)));
+    const dif = difs.length ? median(difs) : Infinity;
+    if (dif <= CONFIRM_TOL_MS) {
+      s.confirms++; s.doubts = 0;
+      s.applied = { list, res };                       // la nueva suele cubrir más líneas
+      this.o.retime(s.key, list);
+      this.note = `${medidas} líneas medidas${res.escala ? ` (ritmo ${res.escala})` : ''} · comprobado ${Math.min(s.confirms, 2)}/2`;
+      if (s.confirms >= 2) {
+        this.db[s.key] = { at: Date.now(), applied: true, list, escala: res.escala || null, coverage: res.coverage, fails: 0 };
+        this._save();
+        this.status = 'ajustada';
+      }
+      return;
+    }
+    if (dif > DOUBT_TOL_MS) {
+      s.doubts++;
+      this.note = `comprobando… (la nueva medida cambia ${Math.round(dif)} ms)`;
+      if (s.doubts >= 2) {
+        this.o.retime(s.key, []);                      // se deshace: la letra vuelve a sus tiempos originales
+        s.applied = null; s.done = true;
+        const was = this.db[s.key];
+        this.db[s.key] = { at: Date.now(), applied: false, fails: ((was && was.fails) || 0) + 1, reason: 'medidas contradictorias' };
+        this._save();
+        this.status = 'deshecho';
+        this.note = 'las medidas no coincidían: letra original';
+        this._close();
+      }
     }
   }
 
-  /** Cierra la sesión: si se estaba aprendiendo el relleno, analiza ahora lo escuchado y lo guarda. */
   _finish() {
     const s = this.s;
     this.s = null;
     if (s && s.hops && s.hops.length > 50) this.last = s;   // se conserva para poder guardar los datos después
     if (s && !s.done) {
       s.done = true;
+      if (s.applied && s.confirms < 2) {                     // se acabó la canción antes de confirmarlo: se guarda como no firme
+        this.db[s.key] = { at: Date.now(), applied: true, list: s.applied.list, escala: (s.applied.res || {}).escala || null, coverage: (s.applied.res || {}).coverage, fails: 0, sinConfirmar: true };
+        this._save();
+      } else if (!s.applied) {
+        const was = this.db[s.key];
+        if (!was || !was.applied) { this.db[s.key] = { at: Date.now(), applied: false, fails: ((was && was.fails) || 0) + 1, reason: 'no se pudo medir' }; this._save(); }
+      }
       this.status = 'terminado';
     }
     this._close();

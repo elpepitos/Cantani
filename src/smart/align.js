@@ -85,6 +85,57 @@ function voiceSegments(hops, opt = {}) {
  * Empareja los tramos de voz con las líneas de la letra.
  * Devuelve { offsetMs (letra - audio), matched, coverage, residualMs, driftMs, confidence }.
  */
+
+/**
+ * Desfase que CAMBIA a lo largo de la canción (p. ej. la letra del estudio puesta sobre una versión en vivo:
+ * la orquesta alarga unas partes y acorta otras, así que un solo número no vale).
+ * Vota por ventanas de la canción; si cada ventana tiene su pico claro y los picos se mueven poco a poco,
+ * hay una curva de desfase fiable. Con una letra que no corresponde, ninguna ventana tiene pico claro.
+ */
+function driftCurve(segs, sung, opt = {}) {
+  const o = { winMs: 30000, hopMs: 12000, maxShiftMs: 12000, binMs: 300, minSep: 1.5, minVotes: 3, ...opt };
+  if (!segs.length || sung.length < 8) return null;
+  const t0 = segs[0].s, t1 = segs[segs.length - 1].e;
+  if (t1 - t0 < o.winMs) return null;
+  const pts = [];
+  for (let a2 = t0; a2 + o.winMs <= t1 + o.hopMs; a2 += o.hopMs) {
+    const b2 = a2 + o.winMs;
+    const sw = segs.filter((g) => g.s >= a2 && g.s < b2);
+    if (sw.length < 3) continue;
+    const nb = Math.round((2 * o.maxShiftMs) / o.binMs) + 1;
+    const v = new Float64Array(nb);
+    for (const g of sw) for (const l of sung) {
+      const d = g.s - l.t;
+      if (Math.abs(d) > o.maxShiftMs) continue;
+      const b = Math.round((d + o.maxShiftMs) / o.binMs);
+      v[b] += 1; if (b > 0) v[b - 1] += 0.5; if (b < nb - 1) v[b + 1] += 0.5;
+    }
+    let bi = 0;
+    for (let i = 1; i < nb; i++) if (v[i] > v[bi]) bi = i;
+    let second = 0;
+    for (let i = 0; i < nb; i++) if (Math.abs(i - bi) * o.binMs > 900 && v[i] > second) second = v[i];
+    const peak = v[bi], sep = second > 0 ? peak / second : 3;
+    if (peak < Math.max(o.minVotes, sw.length * 0.5) || sep < o.minSep) continue;
+    const d = bi * o.binMs - o.maxShiftMs;
+    pts.push({ tl: (a2 + b2) / 2 - d, d, sep: +sep.toFixed(2) });       // tl = tiempo en la letra
+  }
+  if (pts.length < 3) return null;
+  pts.sort((x, y) => x.tl - y.tl);
+  for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i].d - pts[i - 1].d) > 2500) return null;   // saltos imposibles
+  return pts;
+}
+
+/** Desfase interpolado de la curva para un tiempo de la letra. */
+function curveAt(pts, t) {
+  if (t <= pts[0].tl) return pts[0].d;
+  if (t >= pts[pts.length - 1].tl) return pts[pts.length - 1].d;
+  for (let i = 1; i < pts.length; i++) if (t <= pts[i].tl) {
+    const a2 = pts[i - 1], b2 = pts[i];
+    return a2.d + ((b2.d - a2.d) * (t - a2.tl)) / (b2.tl - a2.tl || 1);
+  }
+  return pts[pts.length - 1].d;
+}
+
 /** Empareja líneas con tramos en orden; `dOf(t)` da el desfase esperado para cada línea. */
 function pair(sung, segs, dOf, tol) {
   const out = [];
@@ -102,6 +153,92 @@ function pair(sung, segs, dOf, tol) {
     if (dentro >= 0) { out.push({ t: l.t, s: want, e: Math.min(segs[dentro].e, want + 2500), dentro: true }); k = dentro; }
   }
   return out;
+}
+
+
+/**
+ * Busca a la vez DESPLAZAMIENTO y RITMO. Es el caso de una letra hecha para otra grabación
+ * (p. ej. la del estudio sobre una versión en vivo con orquesta): no basta con mover la letra,
+ * hay que estirarla o encogerla. Prueba muchas escalas y se queda con la que más líneas hace coincidir.
+ */
+function matchScaled(segs, sung, opt = {}) {
+  // binMs propio: no se hereda el del emparejado fijo (ahí es más estrecho y aquí haría perder picos buenos)
+  const o = { maxShiftMs: 14000, scaleMin: 0.82, scaleMax: 1.22, scaleStep: 0.005, minSep: 1.7, minLines: 8, ...opt, binMs: opt.scaleBinMs || 60 };
+  if (segs.length < 6 || sung.length < o.minLines) return null;
+  const t0 = sung[0].t;
+  const need = Math.max(5, Math.min(sung.length, segs.length) * 0.4);
+  const nb = Math.round((2 * o.maxShiftMs) / o.binMs) + 1;
+  const v = new Float64Array(nb);
+  let best = null;
+  let binNow = o.binMs;
+  const probar = (s) => {
+    v.fill(0);
+    for (const g of segs) for (const l of sung) {
+      const d = g.s - (t0 + (l.t - t0) * s);
+      if (Math.abs(d) > o.maxShiftMs) continue;
+      const b = Math.round((d + o.maxShiftMs) / binNow);
+      v[b] += 1; if (b > 0) v[b - 1] += 0.6; if (b < nb - 1) v[b + 1] += 0.6;
+    }
+    let bi = 0;
+    for (let i = 1; i < nb; i++) if (v[i] > v[bi]) bi = i;
+    let second = 0;
+    for (let i = 0; i < nb; i++) if (Math.abs(i - bi) * o.binMs > 900 && v[i] > second) second = v[i];
+    const peak = v[bi];
+    if (!best || peak > best.peak) best = { scale: s, d: bi * binNow - o.maxShiftMs, peak, second };
+  };
+  binNow = 260;                                                              // pasada gruesa: bins anchos
+  for (let s = o.scaleMin; s <= o.scaleMax + 1e-9; s += 0.02) probar(s);
+  const centro = best ? best.scale : 1;
+  best = null; binNow = o.binMs;                                             // pasada fina alrededor del mejor ritmo
+  for (let s = centro - 0.03; s <= centro + 0.03 + 1e-9; s += o.scaleStep) probar(Math.min(o.scaleMax, Math.max(o.scaleMin, s)));
+  if (!best || best.peak < need) return null;
+  const sep = best.second > 0 ? best.peak / best.second : 3;
+  if (sep < o.minSep) return null;
+  const mapa = (t) => t0 + (t - t0) * best.scale + best.d;           // tiempo de audio esperado para una línea
+  const matched = pair(sung, segs, (t) => mapa(t) - t, 600);
+  if (matched.length < Math.max(o.minLines, sung.length * 0.65)) return null;
+  const errs = matched.map((m) => Math.abs(m.s - mapa(m.t)));
+  const residualMs = Math.round(median(errs));
+  if (residualMs > 300) return null;
+  const offs = matched.map((m) => m.t - m.s);
+  const coverage = matched.length / sung.length;
+  return {
+    offsetMs: Math.round(median(offs) / 10) * 10,
+    residualMs,
+    driftMs: Math.round(median(offs.slice(offs.length >> 1)) - median(offs.slice(0, offs.length >> 1))),
+    coverage: +coverage.toFixed(2), sep: +sep.toFixed(2),
+    confidence: +Math.min(1, 0.45 + 0.35 * (coverage - 0.65) / 0.35 + 0.2 * Math.min(1, (sep - 1.7) / 1.3)).toFixed(2),
+    escala: +best.scale.toFixed(3),
+    matched, lines: sung.length, variable: true, apply: true
+  };
+}
+
+/** Emparejado con desfase variable: usa la curva por ventanas. */
+function matchDrift(segs, sung, o) {
+  const pts = driftCurve(segs, sung, { maxShiftMs: Math.max(o.maxShiftMs, 20000) });
+  if (!pts) return null;
+  const matched = pair(sung, segs, (t) => curveAt(pts, t), 700);
+  if (matched.length < Math.max(o.minLines, sung.length * 0.7)) return null;
+  const errs = matched.map((m) => Math.abs((m.s - m.t) - curveAt(pts, m.t)));
+  const residualMs = Math.round(median(errs));
+  if (residualMs > 300) return null;
+  const offs = matched.map((m) => m.t - m.s);
+  const coverage = matched.length / sung.length;
+  return {
+    offsetMs: Math.round(median(offs) / 10) * 10,
+    residualMs,
+    driftMs: Math.round(median(offs.slice(offs.length >> 1)) - median(offs.slice(0, offs.length >> 1))),
+    coverage: +coverage.toFixed(2),
+    sep: +median(pts.map((p) => p.sep)).toFixed(2),
+    confidence: +Math.min(1, 0.5 + 0.5 * (coverage - 0.7) / 0.3).toFixed(2),
+    matched, lines: sung.length, variable: true, curva: pts.length,
+    apply: true
+  };
+}
+
+/** Si el desfase fijo no sirve: prueba con otro ritmo (letra de otra grabación) y con desfase variable. */
+function fallbacks(segs, sung, o) {
+  return matchScaled(segs, sung, o) || matchDrift(segs, sung, o) || null;
 }
 
 function matchLines(segs, lines, opt = {}) {
@@ -130,7 +267,10 @@ function matchLines(segs, lines, opt = {}) {
   // si no hay un pico claro, se vota con bins anchos: así se encuentra también un desfase que va cambiando
   const coarse = vf.peak < need;
   if (coarse) vf = vote(300);
-  if (vf.peak < need) return { reason: 'sin coincidencias suficientes' };
+  if (vf.peak < need) {
+    const alt = fallbacks(segs, sung, o);          // puede ser una letra de otra grabación: se intenta igual
+    return alt || { reason: 'sin coincidencias suficientes' };
+  }
   const peak = vf.peak, second = vf.second, d0 = vf.d;
 
   // 2) Afinado: mediana de los pares cercanos al pico
@@ -169,10 +309,13 @@ function matchLines(segs, lines, opt = {}) {
   const res = { offsetMs, residualMs, driftMs, coverage: +coverage.toFixed(2), sep: +sep.toFixed(2), confidence: +confidence.toFixed(2), matched, lines: sung.length };
   // Condiciones para fiarse: un pico claramente mejor que su rival, muchas líneas emparejadas y poco error.
   // Sin esto, una letra que no corresponde a la canción también "encaja" en algún sitio.
-  if (sep < o.minSep) return { ...res, reason: 'alineación ambigua' };
-  if (coverage < o.minCoverage) return { ...res, reason: 'pocas líneas reconocidas' };
-  if (residualMs > o.maxResidualMs) return { ...res, reason: 'emparejado irregular' };
-  return { ...res, apply: true };
+  const motivo = sep < o.minSep ? 'alineación ambigua'
+    : coverage < o.minCoverage ? 'pocas líneas reconocidas'
+      : residualMs > o.maxResidualMs ? 'emparejado irregular' : null;
+  if (!motivo) return { ...res, apply: true };
+  // El desfase fijo no convence: puede que la letra sea de OTRA grabación (otro ritmo) o que el desfase cambie
+  const alt = fallbacks(segs, sung, o);
+  return alt || { ...res, reason: motivo };
 }
 
 /**
@@ -198,4 +341,4 @@ function retime(res, lines) {
   return out;
 }
 
-module.exports = { voiceSegments, matchLines, retime, smooth, median, pctl, DB };
+module.exports = { voiceSegments, matchLines, matchScaled, matchDrift, driftCurve, curveAt, retime, smooth, median, pctl, DB };
