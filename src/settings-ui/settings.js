@@ -158,13 +158,13 @@
   if (rb) rb.addEventListener('click', async () => { await window.api.copyReport(); rb.textContent = '¡Copiado! Pégalo en el chat (Ctrl+V)'; setTimeout(() => { rb.textContent = 'Copiar informe (para mandarlo a quien te ayuda)'; }, 3500); });
   const pb = document.getElementById('probeSmart');
   if (pb) pb.addEventListener('click', async () => {
-    pb.disabled = true; pb.textContent = 'Escuchando 4 segundos…';
+    pb.disabled = true; pb.textContent = 'Comprobando… (hasta 15 s, deja la música sonando)';
     const r = await window.api.probeSmart();
     pb.textContent = !r ? 'No se pudo comprobar'
       : r.ok && !r.silencio ? `Sí: oigo el audio (voz ${r.voz} dB, total ${r.total} dB)`
         : r.ok ? 'Oigo el canal, pero está en silencio: pon música y vuelve a probar'
-          : 'NO oigo nada: ' + (r.error || 'sin detalle');
-    setTimeout(() => { pb.textContent = 'Comprobar si Cantani oye la música'; pb.disabled = false; }, 9000);
+          : `NO oigo nada · se quedó en: ${r.ultimo || '?'} · ${r.error || ''}`;
+    setTimeout(() => { pb.textContent = 'Comprobar si Cantani oye la música'; pb.disabled = false; }, 20000);
   });
   const db = document.getElementById('dumpSmart');
   if (db) db.addEventListener('click', async () => {

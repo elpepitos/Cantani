@@ -1,7 +1,7 @@
 {
   "name": "lyrics-overlay",
   "version": "1.0.0",
-  "description": "Letras sincronizadas flotando sobre tu pantalla en Windows (Spotify y YouTube), con modo karaoke.",
+  "description": "Letras sincronizadas flotando en tu pantalla (Windows)",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
@@ -15,25 +15,8 @@
   "build": {
     "appId": "local.lyrics.overlay",
     "productName": "Lyrics Overlay",
-    "asarUnpack": [
-      "src/media/**"
-    ],
-    "files": [
-      "src/**",
-      "assets/**",
-      "package.json"
-    ],
-    "win": {
-      "target": "portable"
-    }
-  },
-  "license": "MIT",
-  "keywords": [
-    "lyrics",
-    "windows",
-    "electron",
-    "spotify",
-    "karaoke",
-    "overlay"
-  ]
+    "asarUnpack": ["**/*.ps1", "**/smart/worklet.js"],
+    "files": ["src/**", "assets/**", "package.json"],
+    "win": { "target": "portable" }
+  }
 }

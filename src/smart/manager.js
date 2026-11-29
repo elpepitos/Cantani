@@ -38,13 +38,17 @@ class SmartManager {
     const ipc = electron.ipcMain;
     ipc.on('smart:hops', (ev, d) => this._onHops(ev, d));
     ipc.on('smart:ready', (ev) => { if (this._mine(ev)) this.status = 'escuchando'; });
+    ipc.on('smart:stage', (ev, p) => {
+      if (!this._mine(ev)) return;
+      this.stage = String(p || '');
+      if (this.probing) this.probing.pasos.push(this.stage);
+      this.o.log('modo inteligente (captura): ' + this.stage);
+    });
     ipc.on('smart:error', (ev, m) => {
       if (!this._mine(ev)) return;
       this.o.log('modo inteligente: ' + m);
-      // Algunas versiones de Windows no dan el audio sin conceder también la pantalla: se reintenta una vez así
-      if (!this.withVideo) { this.withVideo = true; this.handlerSet = false; this._close(); this._openWindow(); return; }
       this.status = 'error: ' + m; this.probeError = m;
-      if (this.probing) this.probing.fin({ ok: false, error: m });
+      if (this.probing) this.probing.fin({ ok: false, error: m, pasos: this.probing.pasos, ultimo: this.probing.pasos[this.probing.pasos.length - 1] || 'no llegó a pedir permiso' });
       this._close(); this.s = null;
     });
   }
@@ -107,7 +111,7 @@ class SmartManager {
    * Comprueba en unos segundos si Windows nos está dando el audio del sistema y a qué nivel.
    * Sirve para saber de una vez si el modo inteligente puede trabajar en este ordenador.
    */
-  probe(ms = 4000) {
+  probe(ms = 14000) {
     return new Promise((resolve) => {
       if (this.probing) { resolve({ ok: false, error: 'ya hay una comprobación en marcha' }); return; }
       const abierta = !!(this.win && !this.win.isDestroyed());
@@ -118,11 +122,12 @@ class SmartManager {
         if (!abierta && !this.s) this._close();
         resolve(r);
       };
-      this.probing = { niveles: [], fin, timer: setTimeout(() => {
+      this.probing = { niveles: [], pasos: [], fin, timer: setTimeout(() => {
         const n = this.probing ? this.probing.niveles : [];
-        if (!n.length) { fin({ ok: false, error: this.probeError || 'Windows no mandó audio' }); return; }
+        const pasos = this.probing ? this.probing.pasos : [];
+        if (!n.length) { fin({ ok: false, error: this.probeError || 'no llegó audio', pasos, ultimo: pasos[pasos.length - 1] || 'ni siquiera arrancó la ventana' }); return; }
         const dbv = median(n.map((x) => x.v)), dba = median(n.map((x) => x.a));
-        fin({ ok: true, muestras: n.length, voz: Math.round(dbv * 10) / 10, total: Math.round(dba * 10) / 10, silencio: dba < -55 });
+        fin({ ok: true, muestras: n.length, voz: Math.round(dbv * 10) / 10, total: Math.round(dba * 10) / 10, silencio: dba < -55, pasos });
       }, ms) };
       this.probeError = null;
       if (!abierta) {
@@ -158,10 +163,11 @@ class SmartManager {
       this.handlerSet = true;
       session.defaultSession.setDisplayMediaRequestHandler(async (_req, cb) => {
         try {
-          if (!this.withVideo) { cb({ audio: 'loopback' }); return; }   // solo audio: no se captura la pantalla
+          // Se concede pantalla + audio del sistema: sin una fuente de vídeo, Windows puede quedarse
+          // sin contestar (ni permiso ni error). La pista de vídeo se tira enseguida en la ventana.
           const src = await this.e.desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
           cb({ video: src[0], audio: 'loopback' });
-        } catch { cb({}); }
+        } catch (err) { this.o.log('modo inteligente: no se pudo preparar la captura: ' + err.message); cb({}); }
       });
     }
     try {
