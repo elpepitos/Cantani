@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { median } = require('./onset');
 const { voiceSegments, matchLines, retime, lineCurve } = require('./align');
+const { LiveFollower } = require('./live');
 
 const MAX_CAPTURE_MS = 12 * 60 * 1000;   // tope de seguridad por canción
 const RETRY_AFTER_MS = 7 * 24 * 3600 * 1000;
@@ -34,6 +35,7 @@ class SmartManager {
     this.win = null;
     this.s = null;
     this.note = ''; this.status = 'inactivo';
+    this.live = new LiveFollower();
     this.handlerSet = false;
     const ipc = electron.ipcMain;
     ipc.on('smart:hops', (ev, d) => this._onHops(ev, d));
@@ -68,15 +70,17 @@ class SmartManager {
     this.note = '';
     if (!this.o.enabled() || !key) { this.status = this.o.enabled() ? 'sin canción' : 'inactivo'; return; }
     const prev = this.db[key];
-    if (this.o.hasManual(key)) { this.status = 'en pausa'; this.note = 'respetando tu ajuste a mano'; return; }
-    if (prev && prev.applied && prev.list && prev.list.length) {
+    const manual = this.o.hasManual(key);
+    if (prev && prev.applied && prev.list && prev.list.length && !manual) {
       this.o.retime(key, prev.list);                       // ya medida otra vez: se aplica al momento
       this.note = `letra recolocada: ${prev.list.length} líneas${prev.escala ? ` (ritmo ${prev.escala})` : ''}`;
-      if (Date.now() - prev.at < RETRY_AFTER_MS) { this.status = 'ya medida'; return; }
     }
+    // La captura sigue siempre (el karaoke en vivo la necesita); analizar el desfase es aparte
     const firm = prev && prev.applied === true;
-    if (prev && !firm && (prev.fails || 1) >= SOFT_TRIES) { this.status = 'no se pudo medir'; return; }
-    this.s = { key, startedAt: Date.now(), hops: [], log: [], lines: null, applied: null, confirms: 0, doubts: 0, lastN: 0, done: false, lastPos: null, at: 0 };
+    const yaMedida = firm && Date.now() - prev.at < RETRY_AFTER_MS;
+    const agotado = prev && !firm && (prev.fails || 1) >= SOFT_TRIES;
+    const analizar = !manual && !yaMedida && !agotado;
+    this.s = { key, startedAt: Date.now(), hops: [], log: [], lines: null, applied: null, confirms: 0, doubts: 0, lastN: 0, done: false, lastPos: null, at: 0, analizar };
     this.status = 'arrancando captura';
     if (this.o.notify) this.o.notify('Modo inteligente: escuchando esta canción…');
     this._openWindow();
@@ -86,7 +90,7 @@ class SmartManager {
   onLyrics(key, lines) {
     const prev = this.db[key];
     if (prev && prev.applied && prev.list && prev.list.length && this.o.enabled() && !this.o.hasManual(key)) this.o.retime(key, prev.list);
-    if (this.s && this.s.key === key) this.s.lines = lines || [];
+    if (this.s && this.s.key === key) { this.s.lines = lines || []; this.live.setLines(lines || []); }
   }
 
   /** Posición de la canción en cada lectura: convierte la hora de cada medida en posición de la canción. */
@@ -106,7 +110,13 @@ class SmartManager {
     if (now - s.startedAt > MAX_CAPTURE_MS) this._finish();
   }
 
-  stop() { this._finish(); }
+  stop() { this._finish(); this.live.reset(); }
+
+  /** Avance del karaoke medido en vivo para la línea que empieza en `lineT`, o null si no se puede asegurar. */
+  liveProgress(lineT, gapMs) {
+    if (!this.o.enabled() || !this.s) return null;
+    return this.live.progress(lineT, gapMs);
+  }
 
   /**
    * Comprueba en unos segundos si Windows nos está dando el audio del sistema y a qué nivel.
@@ -203,7 +213,11 @@ class SmartManager {
     const s = this.s;
     if (!s || s.done || !this._mine(ev) || !d || !Array.isArray(d.v)) return;
     const n = d.v.length;
-    for (let i = 0; i < n; i++) s.hops.push({ t: d.at - (n - 1 - i) * 20 - 20, v: d.v[i], a: d.a[i] });
+    const nuevos = [];
+    for (let i = 0; i < n; i++) { const h = { t: d.at - (n - 1 - i) * 20 - 20, v: d.v[i], a: d.a[i] }; s.hops.push(h); nuevos.push(h); }
+    const vivos = [];
+    for (const h of nuevos) { const c = this._cAt(s.log, h.t); if (c != null && h.t + c >= 0) vivos.push({ p: h.t + c, v: h.v }); }
+    if (vivos.length) this.live.onHops(vivos);
     this._analyze();
   }
 
@@ -252,7 +266,7 @@ class SmartManager {
   /** Analiza lo escuchado: detecta los tramos de voz, los empareja con la letra y recoloca las líneas. */
   _analyze() {
     const s = this.s;
-    if (!s || s.done || !s.lines || !s.lines.length) return;
+    if (!s || s.done || !s.lines || !s.lines.length || !s.analizar) return;
     if (s.hops.length < MIN_HOPS || s.hops.length - s.at < STEP_HOPS || s.log.length < 8) return;
     s.at = s.hops.length;
     const hops = this._toHops(s);

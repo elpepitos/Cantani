@@ -42,7 +42,7 @@
     if (conWorklet) {
       // Dos medidores independientes: uno de la banda de voz y otro del sonido completo
       const vBuf = [], aBuf = [];
-      const empareja = () => { while (vBuf.length >= 25 && aBuf.length >= 25) mandar(vBuf.splice(0, 25), aBuf.splice(0, 25)); };
+      const empareja = () => { while (vBuf.length >= 5 && aBuf.length >= 5) mandar(vBuf.splice(0, 5), aBuf.splice(0, 5)); };
       const mV = new AudioWorkletNode(ctx, 'meter');
       const mA = new AudioWorkletNode(ctx, 'meter');
       lp.connect(mV); src.connect(mA);
@@ -60,7 +60,7 @@
       const troce = (ev, out) => { const d = ev.inputBuffer.getChannelData(0); for (let i = 0; i + 320 <= d.length; i += 320) out.push(rms(d.subarray(i, i + 320))); };
       spV.onaudioprocess = (ev) => {
         troce(ev, vBuf);
-        if (vBuf.length >= 25 && aBuf.length >= 25) { mandar(vBuf.splice(0, 25), aBuf.splice(0, 25)); }
+        while (vBuf.length >= 5 && aBuf.length >= 5) mandar(vBuf.splice(0, 5), aBuf.splice(0, 5));
       };
       spA.onaudioprocess = (ev) => troce(ev, aBuf);
     }

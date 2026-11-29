@@ -7,6 +7,7 @@
   let lines = [];               // [{t,text}] (ya recolocadas si el modo inteligente midió la canción)
   let rawLines = [];            // la letra tal como vino de la fuente
   let retimeList = null;        // [{t, t2, dur}] del modo inteligente
+  let vivo = null;              // { t, frac, at } avance medido en vivo
   let els = [];                 // elementos .line
   let words = [];               // por línea: [{el, start, len}] y total de caracteres
   let songOffset = 0;           // ajuste recordado para la canción actual (ms)
@@ -195,7 +196,9 @@
       for (const w of info.list) setWp(w, T.wordProgress(w, doneL, L.curve ? 1 : rampa()));
       return;
     }
-    const done = clamp((pos + lead - lines[j].t) / (info.fillMs * scale), 0, 1) * info.total;
+    // Si el modo inteligente está oyendo la voz, su avance manda sobre la estimación por sílabas
+    const enVivo = vivo && vivo.t === lines[j].t && Date.now() - vivo.at < 600 ? vivo.frac : null;
+    const done = (enVivo != null ? enVivo : clamp((pos + lead - lines[j].t) / (info.fillMs * scale), 0, 1)) * info.total;
     for (const w of info.list) setWp(w, T.wordProgress(w, done, rampa()));
   }
 
@@ -275,6 +278,9 @@
       return r ? { ...l, t: r.t2, _dur: r.dur || 0, _curve: r.curve || null } : l;
     }).sort((a, b) => a.t - b.t);
   }
+
+  // Avance medido en vivo (modo inteligente): manda sobre la estimación mientras llegue fresco
+  window.api.onLive((d) => { vivo = d && Number.isFinite(d.frac) ? { t: d.t, frac: d.frac, at: Date.now() } : null; });
 
   window.api.onRetime((d) => {
     retimeList = (d && d.list && d.list.length) ? d.list : null;

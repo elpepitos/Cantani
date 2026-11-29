@@ -427,6 +427,24 @@ app.whenReady().then(() => {
       broadcast('toast', { text: n ? `Modo inteligente: letra ajustada a esta canción (${n} líneas)` : 'Modo inteligente: ajuste deshecho', ms: 4000 });
     }
   });
+  // Karaoke en vivo: 10 veces por segundo se manda al overlay cuánto ha cantado ya la voz de esta línea
+  let ultimoVivo = -1, ultimaLinea = -1;
+  setInterval(() => {
+    if (!smartMgr || !store.get().smartMode || !overlay || overlay.isDestroyed()) return;
+    const lyr = state.track && state.track.lyrics;
+    if (!lyr || !lyr.length || !state.timing || !state.timing.playing) return;
+    const pos = state.timing.positionMs + (Date.now() - state.timing.sampledAt) + state.songOffsetMs + store.get().syncOffsetMs;
+    let j = -1;
+    for (let i = 0; i < lyr.length; i++) { if (lyr[i].t <= pos && lyr[i].text) j = i; else if (lyr[i].t > pos) break; }
+    if (j < 0) return;
+    const gap = (j + 1 < lyr.length ? lyr[j + 1].t : lyr[j].t + 4000) - lyr[j].t;
+    const frac = smartMgr.liveProgress(lyr[j].t, gap);
+    if (frac == null) return;
+    if (j === ultimaLinea && Math.abs(frac - ultimoVivo) < 0.01) return;
+    ultimaLinea = j; ultimoVivo = frac;
+    broadcast('live', { t: lyr[j].t, frac, at: Date.now() });
+  }, 100);
+
   registerIpc();
   createOverlay();
   createTray();

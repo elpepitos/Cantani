@@ -14,7 +14,7 @@ class Meter extends AudioWorkletProcessor {
       if (this.n >= 320) {                       // 320 muestras a 16 kHz = 20 ms
         this.out.push(Math.sqrt(this.s / this.n));
         this.n = 0; this.s = 0;
-        if (this.out.length >= 25) { this.port.postMessage(this.out); this.out = []; }
+        if (this.out.length >= 5) { this.port.postMessage(this.out); this.out = []; }   // cada 100 ms: el karaoke en vivo necesita poca latencia
       }
     }
     return true;

@@ -173,6 +173,6 @@ console.log('modo inteligente: 6 escenarios OK');
   // canción nueva con ajuste a mano: no se escucha, así que NO debe devolver la anterior
   m.onTrackStart('otra|cancion');
   const d2 = m.dump();
-  assert.ok(d2 && d2.error && /canción que suena/.test(d2.error), 'avisa en vez de dar la anterior: ' + JSON.stringify(d2));
+  assert.ok(d2 && d2.error && !d2.key, 'avisa en vez de devolver la canción anterior: ' + JSON.stringify(d2));
   console.log('guardar datos de la canción correcta: OK');
 }

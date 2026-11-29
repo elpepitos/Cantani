@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   onToast: (cb) => on('toast', cb),
   onFills: (cb) => on('fills', cb),
   onRetime: (cb) => on('retime', cb),
+  onLive: (cb) => on('live', cb),
   onCalibrate: (cb) => on('calibrate', cb),
   onCalibrateFirst: (cb) => on('calibrateFirst', cb),
   copyReport: () => ipcRenderer.invoke('report:copy'),
