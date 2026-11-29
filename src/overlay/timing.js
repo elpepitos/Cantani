@@ -101,7 +101,11 @@
   /** Progreso de la palabra i cuando la letra trae tiempos reales por palabra. */
   function realWordProgress(words, i, pos, lineEnd) {
     const t0 = words[i].t;
-    const t1 = i + 1 < words.length ? words[i + 1].t : Math.min(lineEnd, t0 + 800);
+    // Si la fuente da la duración de la palabra (letras por palabra), se usa: una palabra puede
+    // terminar antes de que empiece la siguiente, y así el relleno no se alarga de más.
+    const t1 = Number.isFinite(words[i].d) && words[i].d > 0
+      ? t0 + words[i].d
+      : (i + 1 < words.length ? words[i + 1].t : Math.min(lineEnd, t0 + 800));
     return Math.min(1, Math.max(0, (pos - t0) / Math.max(80, t1 - t0)));
   }
 

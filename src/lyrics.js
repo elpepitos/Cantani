@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { fetchYtmLyrics } = require('./ytmusic');
+const { fetchWordLyrics } = require('./netease');
 const UA = 'LyricsOverlay/1.0 (personal desktop overlay)';
 
 const TS = String.raw`(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?`;
@@ -148,7 +149,7 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   const strict = isStrictSource(track.app);
   const tol = strict ? 6 : 25; // en YouTube la duración incluye intros/outros del video
   const key = crypto.createHash('sha1')
-    .update(`v6|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
+    .update(`v7|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
   const cacheFile = cacheDir ? path.join(cacheDir, key + '.json') : null;
   try {
     if (cacheFile && fs.existsSync(cacheFile)) {
@@ -193,6 +194,17 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
     }
     return null;
   };
+  // 1) Letras con tiempo POR PALABRA: es lo mejor que hay para el karaoke, así que se intenta primero.
+  //    Solo se aceptan si la duración coincide casi exacta (con otra versión los tiempos no valdrían).
+  if (durationSec) {
+    for (const c of buildCandidates(track).slice(0, 2)) {
+      try {
+        const w = await fetchWordLyrics(c, durationSec, strict ? 3 : 6);
+        if (w) return save({ lines: w.lines, approx: false, duration: w.duration, source: w.source });
+      } catch { /* sin red o servicio caído: se sigue con las demás fuentes */ }
+    }
+  }
+
   // Si el título dice que es una versión concreta (sinfónica, en vivo, slowed...), se busca primero en LRCLIB
   // una entrada con ESE mismo título y esa misma duración: es la letra de esta grabación, no la del original.
   if (hasVersionTag(track.title) && durationSec) {

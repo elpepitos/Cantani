@@ -361,6 +361,36 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.strictEqual(L.pickExactVersion([{ trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 176, syncedLyrics: '' }], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
 }
 
+
+// Letras con tiempo POR PALABRA (yrc de NetEase): es lo que da karaoke exacto sin escuchar nada
+{
+  const N = require('../src/netease');
+  let y = '{"t":0,"c":[{"tx":"cabecera"}]}\n';
+  for (let i = 0; i < 6; i++) {
+    const b = 30000 + i * 3000;
+    y += `[${b},2610](${b},240,0)uno (${b + 240},210,0)dos (${b + 450},120,0)tres (${b + 570},240,0)cuatro\n`;
+  }
+  const r = N.parseYrc(y);
+  assert.strictEqual(r.length, 6, 'lee todas las líneas');
+  assert.strictEqual(r[0].t, 30000);
+  assert.strictEqual(r[0].text, 'uno dos tres cuatro');
+  assert.strictEqual(r[0].words.length, 4, 'cada palabra con su tiempo');
+  assert.deepStrictEqual(r[0].words.map((w) => w.d), [240, 210, 120, 240], 'y con su duración');
+  // material inservible: no se usa
+  assert.strictEqual(N.parseYrc(''), null);
+  assert.strictEqual(N.parseYrc('[0,100](0,100,0)x'), null, 'muy pocas líneas');
+  assert.strictEqual(N.parseYrc('[0,100](0,100,0)solo\n[1,1](1,1,0)una\n[2,1](2,1,0)palabra\n[3,1](3,1,0)por\n[4,1](4,1,0)linea'), null, 'sin varias palabras por línea no aporta');
+  // solo se acepta la MISMA grabación (otra versión tendría otros tiempos)
+  assert.ok(N.matches({ name: 'Say So', duration: 237000 }, 'Say So', 237.5, 3));
+  assert.ok(!N.matches({ name: 'Say So', duration: 200000 }, 'Say So', 237.5, 3), 'duración distinta: no vale');
+  assert.ok(!N.matches({ name: 'Otra cosa', duration: 237000 }, 'Say So', 237.5, 3), 'otro título: no vale');
+
+  // el relleno usa la duración de cada palabra cuando la hay
+  assert.ok(Math.abs(T.realWordProgress([{ t: 1000, d: 200 }, { t: 2000, d: 300 }], 0, 1100, 3000) - 0.5) < 0.01);
+  assert.strictEqual(T.realWordProgress([{ t: 1000, d: 200 }, { t: 2000, d: 300 }], 0, 1250, 3000), 1);
+  assert.ok(Math.abs(T.realWordProgress([{ t: 1000 }, { t: 2000 }], 0, 1500, 3000) - 0.5) < 0.01, 'sin duración, hasta la siguiente');
+}
+
 // OffsetStore.learned
 {
   const os = require('../src/offsets');
