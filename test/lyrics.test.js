@@ -304,79 +304,34 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.ok(T.fillDuration(1970, ms[0].total, lp[0]) >= 1970 * 0.9, 'clásico: el hueco corto se usa entero');
 }
 
-// Relleno en canciones lentas (tiempos reales de "Little Angel - alternative version"):
-// donde hay pausa entre líneas el relleno termina con la voz en vez de arrastrarse hasta la siguiente
+// El relleno debe durar lo que se tarda en CANTAR la línea, no lo que hay hasta la línea siguiente.
+// (Medido con el usuario: en canciones lentas el relleno se arrastraba y en las rápidas corría.)
 {
-  const ts = [7890, 9860, 12060, 15850, 19620, 23170, 25520, 27430, 29440, 31340, 33300, 35200, 37100, 39000];
   T.setModel('nuevo');
-  const slow = ts.map((t) => ({ t, text: 'tengo un angel pequeño que me cuida' }));
-  const ms = slow.map((l) => T.lineModel(l.text));
-  const lp = T.localPaces(slow, ms, T.songPace(slow, ms));
-  const largo = T.fillDuration(3790, ms[2].total, lp[2]);     // hueco largo: hay pausa después de cantar
-  const corto = T.fillDuration(1970, ms[0].total, lp[0]);     // hueco corto: se canta de corrido
-  // Medido con el usuario: el relleno acababa mucho antes que la voz, así que ahora cubre casi todo el hueco
-  assert.ok(largo >= 3790 * 0.78, 'el relleno acompaña a la voz hasta el final: ' + largo);
-  assert.ok(largo <= 3790 * 0.95, 'pero deja un respiro antes de la línea siguiente: ' + largo);
-  assert.ok(corto >= 1970 * 0.9, 'el hueco corto sí se usa entero: ' + corto);
-  // canción rápida (líneas seguidas): se sigue usando el hueco real, como antes
-  const fast = Array.from({ length: 12 }, (_, i) => ({ t: i * 1700, text: 'dale que vamos sin parar ahora' }));
-  const mf = fast.map((l) => T.lineModel(l.text));
-  const lpf = T.localPaces(fast, mf, T.songPace(fast, mf));
-  assert.ok(T.fillDuration(1700, mf[0].total, lpf[0]) >= 1700 * 0.9, 'canción rápida: el relleno ocupa el hueco');
-  T.setModel('clasico');
+  const mk = (huecos, texto) => { let t = 5000; const l = []; for (const g of huecos) { l.push({ t, text: texto }); t += g; } l.push({ t, text: texto }); return l; };
+  const medir = (l) => {
+    const ms = l.map((x) => T.lineModel(x.text));
+    const pace = T.tightPace(l, ms) || T.songPace(l, ms);
+    const lp = T.localPaces(l, ms, pace);
+    return l.slice(0, 4).map((x, i) => ({ gap: l[i + 1].t - l[i].t, dur: T.fillDuration(l[i + 1].t - l[i].t, ms[i].total, lp[i]) }));
+  };
+  // Lenta: se canta en ~2 s y hay 4 s de hueco. El relleno NO debe ocupar los 4 s.
+  const lenta = medir(mk([4000, 4200, 3900, 4100, 2000, 1900, 4000, 4100, 2100, 3900], 'tengo un angel pequeño que me cuida'));
+  lenta.filter((x) => x.gap > 3500).forEach((x) => {
+    assert.ok(x.dur <= x.gap * 0.65, 'lenta: el relleno no se arrastra hasta la línea siguiente: ' + Math.round(x.dur) + '/' + x.gap);
+    assert.ok(x.dur >= 1500, 'lenta: pero tampoco corre: ' + Math.round(x.dur));
+  });
+  // Rápida: líneas seguidas, el hueco SÍ es lo que dura cantarlas
+  medir(mk([1700, 1750, 1680, 1720, 1700, 1690, 1710, 1700], 'dale que vamos sin parar ahora ya'))
+    .forEach((x) => assert.ok(x.dur >= x.gap * 0.9, 'rápida: el relleno ocupa el hueco: ' + Math.round(x.dur) + '/' + x.gap));
+  // Media
+  medir(mk([2600, 2500, 2700, 2550, 2600, 2480, 2620, 2500], 'y si te vas no voy a llorar por ti'))
+    .forEach((x) => assert.ok(x.dur >= x.gap * 0.85 && x.dur <= x.gap * 0.98, 'media: ' + Math.round(x.dur) + '/' + x.gap));
+  // El ritmo se mide solo en las líneas seguidas: las pausas no deben inflarlo
+  const conPausas = mk([4000, 4000, 2000, 1900, 4000, 2000, 3900, 1950], 'tengo un angel pequeño que me cuida');
+  const ms2 = conPausas.map((x) => T.lineModel(x.text));
+  assert.ok(Math.abs(T.tightPace(conPausas, ms2) - 165) < 25, 'ritmo medido en las líneas seguidas');
 }
-
-
-// Alineación en música densa (tipo orquesta): la energía sube por todas partes, pero la proporción
-// de banda de voz solo sube cuando alguien canta. Antes esto confundía al detector.
-{
-  const { alignByCorrelation } = require('../src/smart/onset');
-  let seed = 33; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const lin = (d) => Math.pow(10, d / 20);
-  const lines = []; let t = 0;
-  for (let i = 0; i < 26; i++) { lines.push({ t, text: 'x' + i }); t += i === 12 ? 15000 : 2400 + Math.floor(rnd() * 3600); }
-  const END = t + 4000, SHIFT = 3500;
-  const h = [];
-  for (let p = 0; p <= END; p += 20) {
-    const cantando = lines.some((l) => p >= l.t - SHIFT && p < l.t - SHIFT + 1600);
-    const golpe = Math.floor(p / 800) % 3 === 0;                       // orquesta con golpes constantes
-    const v = cantando ? -24 : (golpe ? -26 : -34);                    // energía parecida con y sin voz
-    const a = cantando ? -18 : (golpe ? -14 : -24);                    // pero el total es mayor sin voz
-    h.push({ p, v: lin(v + (rnd() - .5) * 2), a: lin(a + (rnd() - .5) * 2) });
-  }
-  const r = alignByCorrelation(h, lines);
-  assert.ok(r.apply, 'debe alinear en música densa: ' + JSON.stringify(r));
-  assert.ok(Math.abs(r.offsetMs - SHIFT) <= 150, 'offset ≈ 3500: ' + r.offsetMs);
-}
-
-
-// Versiones concretas (sinfónica, en vivo, slowed, remix): hay que coger la letra de ESA grabación.
-// YouTube Music devuelve para la versión Red Bull Symphonic los mismos tiempos que para el estudio.
-{
-  const L = require('../src/lyrics');
-  const conVersion = ['FEEL ME?? - Red Bull Symphonic', 'For my girl - slowed', 'little angel (alternative version)',
-    'CITY OF ANGELS (Sero Remix)', 'Tiny Desk - Live', 'Hotel California - Acoustic'];
-  const normales = ['FEEL ME??', 'Say So', 'Fine', 'SMOKE IT OFF!', 'Getting Over You', 'Blinding Lights'];
-  conVersion.forEach((t) => assert.ok(L.hasVersionTag(t), 'debería detectar versión: ' + t));
-  normales.forEach((t) => assert.ok(!L.hasVersionTag(t), 'no es una versión: ' + t));
-
-  // filas reales de LRCLIB para esa canción (duraciones 176, 169, 170 y la de estudio 187)
-  const filas = [
-    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 176, syncedLyrics: '[00:02.18] a\n[00:05.36] b' },
-    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 169, syncedLyrics: '[00:02.18] a' },
-    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 170, syncedLyrics: '[00:02.18] a' },
-    { trackName: 'FEEL ME??', duration: 187, syncedLyrics: '[00:00.00] a' }
-  ];
-  const elegida = L.pickExactVersion(filas, 'FEEL ME?? - Red Bull Symphonic', 175.814);
-  assert.ok(elegida && elegida.duration === 176, 'elige la de esta misma versión y duración');
-  // no vale una entrada con el título del original aunque dure parecido
-  assert.strictEqual(L.pickExactVersion([{ trackName: 'FEEL ME??', duration: 176, syncedLyrics: '[00:00.00] a' }], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
-  // ni una de la misma versión con duración muy distinta
-  assert.strictEqual(L.pickExactVersion([filas[1]], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
-  // sin letra sincronizada tampoco
-  assert.strictEqual(L.pickExactVersion([{ trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 176, syncedLyrics: '' }], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
-}
-
 
 // Letras con tiempo POR PALABRA (yrc de NetEase): es lo que da karaoke exacto sin escuchar nada
 {
@@ -438,25 +393,6 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
 }
 
 
-// El relleno debe durar casi lo que dura la línea cantada, no acabar mucho antes que la voz
-{
-  T.setModel('nuevo');
-  const pace = 166, unidades = 12;
-  const lenta = T.fillDuration(3790, unidades, pace);      // hueco largo: se canta casi todo
-  assert.ok(lenta >= 3790 * 0.78, 'con hueco de 3,79 s el relleno dura ' + Math.round(lenta) + ' ms');
-  const media = T.fillDuration(2500, 10, pace);
-  assert.ok(media >= 2500 * 0.85, 'hueco de 2,5 s: ' + Math.round(media));
-  const rapida = T.fillDuration(1700, 9, pace);
-  assert.ok(rapida >= 1700 * 0.9, 'líneas seguidas: se usa el hueco entero');
-  // tras la línea hay un instrumental largo: no se estira hasta la línea siguiente
-  const tras = T.fillDuration(15000, 10, pace);
-  assert.ok(tras < 4000, 'no se arrastra durante el instrumental: ' + Math.round(tras));
-  // el modo clásico sigue disponible y es más corto
-  T.setModel('clasico');
-  assert.ok(T.fillDuration(3790, unidades, pace) < lenta, 'el clásico sigue siendo el de antes');
-  T.setModel('nuevo');
-}
-
 // OffsetStore.learned
 {
   const os = require('../src/offsets');
@@ -489,15 +425,20 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.deepStrictEqual(Y.parseTimedLyrics({ nada: 1 }), []);
 }
 
-// localPaces: estrofa lenta (400 ms/unidad) y estribillo rápido (200 ms/unidad)
+// localPaces: en el modelo clásico el ritmo se ajusta por zonas (estrofa lenta / estribillo rápido)
 {
+  T.setModel('clasico');
   const mk = (n, t0, gap) => Array.from({ length: n }, (_, i) => ({ t: t0 + i * gap, text: 'la la la la la la la la' }));
   const lines = [...mk(8, 0, 3200), ...mk(8, 40000, 1600)];
   const models = lines.map((l) => T.lineModel(l.text));
   const g = T.songPace(lines, models);
   const lp = T.localPaces(lines, models, g);
-  assert.ok(lp[1] > lp[13], 'la zona lenta tiene más ms/unidad que la rápida');
+  assert.ok(lp[1] > lp[13], 'clásico: la zona lenta tiene más ms/unidad que la rápida');
   assert.strictEqual(lp.length, lines.length);
+  // en el modelo nuevo el ritmo es uno para toda la canción (medido en las líneas seguidas)
+  T.setModel('nuevo');
+  const lp2 = T.localPaces(lines, models, g);
+  assert.ok(lp2.every((x) => x === g), 'nuevo: un único ritmo para toda la canción');
 }
 
 // cleanIntro

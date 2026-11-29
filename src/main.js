@@ -22,7 +22,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-let store, offsets, watcher, overlay, settingsWin, tray, smartMgr;
+let store, offsets, fills, watcher, overlay, settingsWin, tray, smartMgr;
 let quitting = false;
 
 // Estado real (música detectada) y estado demo
@@ -238,6 +238,7 @@ function onSample(s) {
     state.songKey = key ? OffsetStore.keyFor(s.artist, s.title) : '';
     state.songOffsetMs = state.songKey ? offsets.get(state.songKey) : 0;
     state.track.retime = null;
+    state.track.fillScale = fills.has(state.songKey) ? fills.get(state.songKey) : 0;
     if (smartMgr) smartMgr.onTrackStart(state.songKey);
     emitTrack();
     if (key) loadLyricsFor(s, key);
@@ -410,6 +411,7 @@ app.on('second-instance', openSettings);
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   offsets = new OffsetStore(path.join(app.getPath('userData'), 'song-offsets.json'));
+  fills = new OffsetStore(path.join(app.getPath('userData'), 'song-fill-scales.json'));   // duración del relleno por canción
   smartMgr = new SmartManager({ BrowserWindow, session, desktopCapturer, ipcMain }, {
     dir: app.getPath('userData'),
     log: (msg) => { state.logs.push(new Date().toISOString().slice(11, 19) + ' ' + String(msg)); if (state.logs.length > 40) state.logs.shift(); },
@@ -445,6 +447,17 @@ app.whenReady().then(() => {
     broadcast('settings', store.get());
     broadcast('toast', { text: on ? 'Modo inteligente activado' : 'Modo inteligente desactivado', ms: 3000 });
   });
+  const ajustaRelleno = (delta) => {
+    if (!state.songKey) return;
+    const actual = fills.has(state.songKey) ? fills.get(state.songKey) : 100;
+    const v = Math.max(50, Math.min(200, actual + delta));
+    fills.set(state.songKey, v);
+    state.track.fillScale = v;
+    broadcast('track', state.track);
+    broadcast('toast', { text: `Relleno de esta canción: ${v} %${v > 100 ? ' (más lento)' : v < 100 ? ' (más rápido)' : ''}`, ms: 2500 });
+  };
+  hotkey('Control+Alt+Shift+Up', () => ajustaRelleno(8));      // el relleno dura más (va más lento)
+  hotkey('Control+Alt+Shift+Down', () => ajustaRelleno(-8));   // el relleno dura menos (va más rápido)
   hotkey('Control+Alt+Up', () => send(overlay, 'calibrate'));     // "esta línea empieza AHORA": ajuste exacto
 
   setInterval(sendDiag, 1000);

@@ -60,18 +60,35 @@
     clasico: { paceMax: 420, pctl: 0.5, estirar: 1.4, vecinos: 1.5, atonas: false, sostener: 0, hueco: 0.95, tope: 1.0 },
     // "nuevo": la línea dura más de lo que decía la estimación por sílabas. Se llena casi todo el hueco
     // hasta la línea siguiente, salvo que el hueco sea enorme (un instrumental después de cantar).
-    nuevo: { paceMax: 420, pctl: 0.45, estirar: 1.4, vecinos: 2.5, atonas: true, sostener: 0.8, hueco: 0.9, tope: 1.6 }
+    // "nuevo": la velocidad de canto se mide SOLO en las líneas que se cantan seguidas (donde el hueco
+    // es de verdad lo que dura cantarlas) y luego se aplica a todas. Así una canción lenta no arrastra
+    // el relleno ni una rápida lo acelera: el error dejaba de ser del reparto y pasaba a ser del hueco.
+    nuevo: { paceMax: 420, pctl: 0.45, estirar: 1.4, vecinos: 2.5, atonas: true, sostener: 0.8, hueco: 0.95, suelo: 0.45, ritmoSeguido: true }
   };
   const P = () => PARAMS[MODELO] || PARAMS.clasico;
   function setModel(m) { MODELO = (m === 'nuevo') ? 'nuevo' : 'clasico'; }
 
-  const PACE_MIN = 140;
+  const PACE_MIN = 140, PACE_MAX_ABS = 460;
   const pctl = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
 
   /**
    * Velocidad típica de canto, en ms por unidad. Se toma un percentil bajo de los huecos entre líneas:
    * los huecos incluyen las pausas en que no se canta, así que la mediana hace el relleno demasiado lento.
    */
+  /** Velocidad medida solo en las líneas cantadas de corrido (hueco pequeño): ahí el hueco sí es la duración. */
+  function tightPace(lines, models) {
+    const r = [];
+    for (let i = 0; i < lines.length - 1; i++) {
+      const u = models[i] && models[i].total;
+      const gap = lines[i + 1].t - lines[i].t;
+      if (!u || !(gap > 0) || gap > 3200) continue;          // huecos grandes: ahí hay pausa, no informan
+      r.push(gap / u);
+    }
+    if (r.length < 3) return null;
+    r.sort((a, b) => a - b);
+    return Math.min(PACE_MAX_ABS, Math.max(PACE_MIN, pctl(r, 0.5)));
+  }
+
   function songPace(lines, models) {
     const ratios = [];
     for (let i = 0; i < lines.length - 1; i++) {
@@ -91,6 +108,9 @@
    * y usa su mediana; si no hay suficientes, la velocidad global.
    */
   function localPaces(lines, models, globalPace) {
+    // Con el ritmo medido en las líneas seguidas, ese ritmo vale para toda la canción: ajustarlo por
+    // zonas volvería a meter el hueco (y las pausas) dentro del cálculo, que es justo lo que fallaba.
+    if (P().ritmoSeguido) return lines.map(() => globalPace);
     const ratio = lines.map((l, i) => {
       const m = models[i];
       if (!m || m.total < 3 || l.words || !lines[i + 1]) return null;
@@ -111,6 +131,10 @@
   /** Cuánto dura el relleno de una línea: lo que tarda en cantarse, sin pasar del hueco hasta la siguiente. */
   function fillDuration(gapMs, totalUnits, paceMs) {
     const expected = totalUnits * paceMs;
+    if (P().ritmoSeguido) {
+      // La línea dura lo que dicen sus sílabas al ritmo real de la canción; el hueco solo pone el techo.
+      return Math.max(350, Math.min(gapMs * P().hueco, Math.max(gapMs * P().suelo, expected)));
+    }
     // Línea cantada de corrido (el hueco es casi lo que dura cantarla): el hueco real es mejor que la estimación
     if (gapMs <= expected * P().estirar) return Math.max(350, gapMs * (gapMs >= expected ? 0.97 : 0.95));
     // Hueco mucho mayor: después de cantar hay una pausa. El relleno termina con la voz y espera,
@@ -165,7 +189,7 @@
     return out.slice(k);
   }
 
-  const api = { setModel, localPaces, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
+  const api = { setModel, tightPace, localPaces, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.LyricsTiming = api;
 })(typeof window !== 'undefined' ? window : globalThis);

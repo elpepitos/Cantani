@@ -181,7 +181,7 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   const strict = isStrictSource(track.app);
   const tol = strict ? 6 : 25; // en YouTube la duración incluye intros/outros del video
   const key = crypto.createHash('sha1')
-    .update(`v8|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
+    .update(`v9|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
   const cacheFile = cacheDir ? path.join(cacheDir, key + '.json') : null;
   try {
     if (cacheFile && fs.existsSync(cacheFile)) {
@@ -226,7 +226,20 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
     }
     return null;
   };
-  // 0) Versión acelerada o ralentizada: se cogen las letras del ORIGINAL y se estiran por el factor exacto
+  // 1) Si el título dice que es una versión concreta (sinfónica, en vivo, slowed...), se busca primero en LRCLIB
+  // una entrada con ESE mismo título y esa misma duración: es la letra de esta grabación, no la del original.
+  if (hasVersionTag(track.title) && durationSec) {
+    try {
+      const u = new URL('https://lrclib.net/api/search');
+      u.searchParams.set('track_name', cleanTitle(track.title));
+      if (track.artist) u.searchParams.set('artist_name', cleanArtist(track.artist));
+      const hit = pickExactVersion(await getJson(u), cleanTitle(track.title), durationSec);
+      const r = hit && consider(hit);
+      if (r) return save({ ...r, source: 'LRCLIB (esta versión)' });
+    } catch { /* sin red: se sigue por el camino normal */ }
+  }
+
+  // 2) Versión acelerada o ralentizada: se cogen las letras del ORIGINAL y se estiran por el factor exacto
   //    de duración. Es la misma grabación a otra velocidad, así que el resultado es exacto, no una estimación.
   if (isSpeedVariant(track.title) && durationSec) {
     const base = { artist: cleanArtist(track.artist), title: baseTitle(cleanTitle(track.title)) };
@@ -241,9 +254,15 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
         u.searchParams.set('track_name', base.title);
         if (base.artist) u.searchParams.set('artist_name', base.artist);
         const arr = await getJson(u);
-        const hit = (Array.isArray(arr) ? arr : []).filter(hasSynced)
-          .filter((x) => norm(x.trackName) === norm(base.title) && x.duration > 30)
-          .sort((a, b) => b.duration - a.duration)[0];
+        const mismas = (Array.isArray(arr) ? arr : []).filter(hasSynced)
+          .filter((x) => norm(x.trackName) === norm(base.title) && x.duration > 30);
+        // La grabación original es la duración que más se repite (las copias sueltas con otra duración
+        // suelen ser ediciones raras); coger la más larga daba un factor equivocado.
+        const cuenta = new Map();
+        for (const x of mismas) { const k = Math.round(x.duration); cuenta.set(k, (cuenta.get(k) || 0) + 1); }
+        let mejor = null;
+        for (const [d, n] of cuenta) if (!mejor || n > mejor.n || (n === mejor.n && d < mejor.d)) mejor = { d, n };
+        const hit = mejor ? mismas.find((x) => Math.round(x.duration) === mejor.d) : null;
         if (hit) orig = { lines: parseLrc(hit.syncedLyrics), duration: hit.duration, source: 'LRCLIB' };
       }
       const factor = orig && orig.duration ? durationSec / orig.duration : 0;
@@ -266,19 +285,6 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
         if (w) return save({ lines: w.lines, approx: false, duration: w.duration, source: w.source });
       } catch { /* sin red o servicio caído: se sigue con las demás fuentes */ }
     }
-  }
-
-  // Si el título dice que es una versión concreta (sinfónica, en vivo, slowed...), se busca primero en LRCLIB
-  // una entrada con ESE mismo título y esa misma duración: es la letra de esta grabación, no la del original.
-  if (hasVersionTag(track.title) && durationSec) {
-    try {
-      const u = new URL('https://lrclib.net/api/search');
-      u.searchParams.set('track_name', cleanTitle(track.title));
-      if (track.artist) u.searchParams.set('artist_name', cleanArtist(track.artist));
-      const hit = pickExactVersion(await getJson(u), cleanTitle(track.title), durationSec);
-      const r = hit && consider(hit);
-      if (r) return save({ ...r, source: 'LRCLIB (esta versión)' });
-    } catch { /* sin red: se sigue por el camino normal */ }
   }
 
   if (mode === 'ytm-first') { const y = await tryYtm(); if (y) return save(y); }

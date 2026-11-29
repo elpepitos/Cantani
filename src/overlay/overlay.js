@@ -76,7 +76,7 @@
     const T = window.LyricsTiming;
     // Modelo de cada línea (sílabas + pausas) y velocidad típica de la canción
     const models = lines.map((l) => (l.words ? null : T.lineModel(l.text || '♪')));
-    const pace = T.songPace(lines, models);
+    const pace = T.tightPace(lines, models) || T.songPace(lines, models);   // ritmo medido en las líneas seguidas
     const paces = T.localPaces(lines, models, pace);
     const learned = new Map(((track && track.fills) || []).map((f) => [f.t, f]));   // relleno aprendido por el modo inteligente
     els = lines.map((l, j) => {
@@ -177,7 +177,10 @@
       info.list.forEach((w, i) => setWp(w, T.realWordProgress(info.realWords, i, pos, lineEnd)));
       return;
     }
-    const lead = S ? (S.fillLeadMs || 0) : 0, scale = S ? (S.fillScalePct || 100) / 100 : 1;
+    const lead = S ? (S.fillLeadMs || 0) : 0;
+    // La duración del relleno de ESTA canción (atajos Ctrl+Alt+Shift+↑/↓) manda sobre la general
+    const pct = (track && track.fillScale) || (S && S.fillScalePct) || 100;
+    const scale = pct / 100;
     if (info.learned) {
       // Tiempos medidos del audio: empieza cuando entra la voz y dura lo que de verdad se canta.
       // Se limitan contra la estimación de siempre: una medida rara no puede dejar la línea mucho peor.
