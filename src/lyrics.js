@@ -104,6 +104,35 @@ async function lrclibSearch(c, durationSec) {
   return synced[0];
 }
 
+const VERSION_RE = /\b(red bull|symphonic|sinf[oó]nic|live|en vivo|ac[uú]stic|acoustic|unplugged|slowed|sped ?up|speed ?up|remix|rmx|version|versi[oó]n|edit|mix|instrumental|karaoke|demo|session|sessions|tiny desk|mtv|radio edit|extended|club|vip|reverb)\b/i;
+
+/**
+ * ¿El título dice que es una versión concreta (en vivo, sinfónica, slowed, remix...)?
+ * Importa porque YouTube Music suele colgar de esas versiones la letra de la grabación ORIGINAL,
+ * con los tiempos del estudio, que no valen para otra interpretación.
+ */
+function hasVersionTag(title) {
+  const t = String(title || '');
+  const m = t.match(/\s[-–—]\s(.+)$/) || t.match(/[([{]([^)\]}]+)[)\]}]\s*$/);
+  return !!(m && VERSION_RE.test(m[1]));
+}
+
+const norm = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/**
+ * De una lista de LRCLIB, la entrada que es exactamente ESTA versión: mismo título completo
+ * (con su coletilla) y prácticamente la misma duración. Es la única señal fiable de "misma grabación".
+ */
+function pickExactVersion(arr, title, durationSec, tolSec = 3) {
+  if (!Array.isArray(arr) || !durationSec) return null;
+  const want = norm(title);
+  const cand = arr.filter((x) => hasSynced(x) && norm(x.trackName) === want &&
+    Math.abs((x.duration || 0) - durationSec) <= tolSec);
+  if (!cand.length) return null;
+  cand.sort((a, b) => Math.abs(a.duration - durationSec) - Math.abs(b.duration - durationSec));
+  return cand[0];
+}
+
 /** Fuentes cuya duración es la de la pista (Spotify, Apple Music...), no la de un video. */
 function isStrictSource(app) {
   return /spotify|applemusic|deezer|tidal|amazonmusic/i.test(app || '');
@@ -119,7 +148,7 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   const strict = isStrictSource(track.app);
   const tol = strict ? 6 : 25; // en YouTube la duración incluye intros/outros del video
   const key = crypto.createHash('sha1')
-    .update(`v5|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
+    .update(`v6|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
   const cacheFile = cacheDir ? path.join(cacheDir, key + '.json') : null;
   try {
     if (cacheFile && fs.existsSync(cacheFile)) {
@@ -164,6 +193,19 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
     }
     return null;
   };
+  // Si el título dice que es una versión concreta (sinfónica, en vivo, slowed...), se busca primero en LRCLIB
+  // una entrada con ESE mismo título y esa misma duración: es la letra de esta grabación, no la del original.
+  if (hasVersionTag(track.title) && durationSec) {
+    try {
+      const u = new URL('https://lrclib.net/api/search');
+      u.searchParams.set('track_name', cleanTitle(track.title));
+      if (track.artist) u.searchParams.set('artist_name', cleanArtist(track.artist));
+      const hit = pickExactVersion(await getJson(u), cleanTitle(track.title), durationSec);
+      const r = hit && consider(hit);
+      if (r) return save({ ...r, source: 'LRCLIB (esta versión)' });
+    } catch { /* sin red: se sigue por el camino normal */ }
+  }
+
   if (mode === 'ytm-first') { const y = await tryYtm(); if (y) return save(y); }
 
   for (const c of buildCandidates(track)) {
@@ -178,4 +220,4 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   return fallback ? save(fallback) : null;
 }
 
-module.exports = { parseLrc, cleanTitle, cleanArtist, buildCandidates, fetchLyrics, isStrictSource };
+module.exports = { parseLrc, cleanTitle, cleanArtist, buildCandidates, fetchLyrics, isStrictSource, hasVersionTag, pickExactVersion };

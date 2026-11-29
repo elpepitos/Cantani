@@ -333,6 +333,34 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.ok(Math.abs(r.offsetMs - SHIFT) <= 150, 'offset ≈ 3500: ' + r.offsetMs);
 }
 
+
+// Versiones concretas (sinfónica, en vivo, slowed, remix): hay que coger la letra de ESA grabación.
+// YouTube Music devuelve para la versión Red Bull Symphonic los mismos tiempos que para el estudio.
+{
+  const L = require('../src/lyrics');
+  const conVersion = ['FEEL ME?? - Red Bull Symphonic', 'For my girl - slowed', 'little angel (alternative version)',
+    'CITY OF ANGELS (Sero Remix)', 'Tiny Desk - Live', 'Hotel California - Acoustic'];
+  const normales = ['FEEL ME??', 'Say So', 'Fine', 'SMOKE IT OFF!', 'Getting Over You', 'Blinding Lights'];
+  conVersion.forEach((t) => assert.ok(L.hasVersionTag(t), 'debería detectar versión: ' + t));
+  normales.forEach((t) => assert.ok(!L.hasVersionTag(t), 'no es una versión: ' + t));
+
+  // filas reales de LRCLIB para esa canción (duraciones 176, 169, 170 y la de estudio 187)
+  const filas = [
+    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 176, syncedLyrics: '[00:02.18] a\n[00:05.36] b' },
+    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 169, syncedLyrics: '[00:02.18] a' },
+    { trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 170, syncedLyrics: '[00:02.18] a' },
+    { trackName: 'FEEL ME??', duration: 187, syncedLyrics: '[00:00.00] a' }
+  ];
+  const elegida = L.pickExactVersion(filas, 'FEEL ME?? - Red Bull Symphonic', 175.814);
+  assert.ok(elegida && elegida.duration === 176, 'elige la de esta misma versión y duración');
+  // no vale una entrada con el título del original aunque dure parecido
+  assert.strictEqual(L.pickExactVersion([{ trackName: 'FEEL ME??', duration: 176, syncedLyrics: '[00:00.00] a' }], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
+  // ni una de la misma versión con duración muy distinta
+  assert.strictEqual(L.pickExactVersion([filas[1]], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
+  // sin letra sincronizada tampoco
+  assert.strictEqual(L.pickExactVersion([{ trackName: 'FEEL ME?? - Red Bull Symphonic', duration: 176, syncedLyrics: '' }], 'FEEL ME?? - Red Bull Symphonic', 175.8), null);
+}
+
 // OffsetStore.learned
 {
   const os = require('../src/offsets');
