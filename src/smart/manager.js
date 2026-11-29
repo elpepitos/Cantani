@@ -64,6 +64,7 @@ class SmartManager {
   /** Canción nueva: aplica lo que ya se sabe de ella y decide si hace falta escuchar. */
   onTrackStart(key) {
     this._finish();
+    this.currentKey = key || null;
     this.note = '';
     if (!this.o.enabled() || !key) { this.status = this.o.enabled() ? 'sin canción' : 'inactivo'; return; }
     const prev = this.db[key];
@@ -142,12 +143,20 @@ class SmartManager {
 
   /** Datos medidos (para depurar con audio real): nivel de voz y nivel total, más los tiempos de la letra. */
   dump() {
-    const s = this.s || this.last;
-    if (!s || !s.hops || s.hops.length < 50) return null;
+    // Siempre de la canción que suena AHORA: si no hay datos de ella, se dice por qué
+    // (antes devolvía la última canción escuchada, que podía ser otra).
+    const actual = [this.s, this.last].find((x) => x && x.key && x.key === this.currentKey);
+    if (!actual) {
+      return { error: this.currentKey
+        ? `No hay audio grabado de la canción que suena. Motivo: ${this.describe()}. Enciende el modo inteligente y deja sonar la canción desde el principio.`
+        : 'No hay ninguna canción sonando.' };
+    }
+    const s = actual;
+    if (!s.hops || s.hops.length < 50) return { error: 'Todavía hay muy poco audio de esta canción: déjala sonar al menos medio minuto.' };
     const hops = this._toHops(s);
-    if (!hops.length) return null;
+    if (!hops.length) return { error: 'Aún no se pudo situar el audio dentro de la canción: déjala sonar un poco más.' };
     return {
-      key: s.key, offsetMs: this.o.getOffset(s.key), hopMs: 20,
+      key: s.key, offsetMs: this.o.getOffset(s.key), hopMs: 20, estado: this.describe(),
       lines: (s.lines || []).map((l) => ({ t: l.t, n: (l.text || '').length })),   // solo tiempos y longitud, sin la letra
       p: hops.map((h) => Math.round(h.p)),
       v: hops.map((h) => Math.round(2000 * Math.log10(h.v + 1e-5)) / 100),         // dB con 2 decimales

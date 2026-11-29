@@ -386,9 +386,11 @@ function registerIpc() {
   ipcMain.handle('smart:dump', () => {
     try {
       const d = smartMgr && smartMgr.dump();
-      if (!d) return { ok: false, error: 'Todavía no hay datos: pon una canción con el modo inteligente activado y espera medio minuto.' };
+      if (!d) return { ok: false, error: 'El modo inteligente no está disponible.' };
+      if (d.error) return { ok: false, error: d.error };
       const fs = require('fs');
-      const name = 'cantani-datos-' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.json';
+      const mote = String(d.key || 'cancion').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 40);
+      const name = 'cantani-datos-' + mote + '-' + new Date().toISOString().slice(11, 19).replace(/:/g, '') + '.json';
       let dir; try { dir = app.getPath('desktop'); } catch { dir = app.getPath('userData'); }
       const file = path.join(dir, name);
       fs.writeFileSync(file, JSON.stringify({ ...d, report: buildReport() }));

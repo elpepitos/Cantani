@@ -154,3 +154,25 @@ console.log('modo inteligente: 6 escenarios OK');
     console.log('comprobación de audio: OK');
   })().catch((e) => { console.error(e); process.exit(1); });
 }
+
+// Guardar datos siempre debe ser de la canción que suena, no de la anterior
+{
+  const ipc = new EventEmitter();
+  const w = { webContents: {}, isDestroyed() { return !!this.dead; }, destroy() { this.dead = true; }, removeMenu() {}, loadFile() {}, on() {} };
+  class BW { constructor() { w.dead = false; return w; } }
+  const m = new SmartManager({ BrowserWindow: BW, session: { defaultSession: { setDisplayMediaRequestHandler() {} } }, desktopCapturer: {}, ipcMain: ipc },
+    { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'smd-')), log: () => {}, hasManual: (k) => k === 'otra|cancion', getOffset: () => 0, enabled: () => true, retime: () => {} });
+  const base = 1_700_000_000_000;
+  m.onTrackStart('primera|cancion');
+  m.onLyrics('primera|cancion', [{ t: 1000, text: 'a' }]);
+  for (let q = 0; q < 4000; q += 200) m.onPosition(base + q, q, true);
+  const lin = (d) => Math.pow(10, d / 20);
+  for (let k = 0; k < 6; k++) ipc.emit('smart:hops', { sender: w.webContents }, { at: base + 500 + k * 500, v: Array(25).fill(lin(-25)), a: Array(25).fill(lin(-20)) });
+  const d1 = m.dump();
+  assert.ok(d1 && d1.key === 'primera|cancion', 'guarda la canción que suena: ' + JSON.stringify(d1 && d1.error));
+  // canción nueva con ajuste a mano: no se escucha, así que NO debe devolver la anterior
+  m.onTrackStart('otra|cancion');
+  const d2 = m.dump();
+  assert.ok(d2 && d2.error && /canción que suena/.test(d2.error), 'avisa en vez de dar la anterior: ' + JSON.stringify(d2));
+  console.log('guardar datos de la canción correcta: OK');
+}
