@@ -30,8 +30,8 @@
     const tokens = parts.map((p, i) => {
       const limpia = p.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
       let len = syllables(p);
-      if (len === 1 && ATONAS.has(limpia)) len = 0.7;          // se pasa por encima de ellas al cantar
-      if (i === parts.length - 1) len += 0.8;                   // la última sílaba se suele sostener
+      if (P().atonas && len === 1 && ATONAS.has(limpia)) len = 0.7;   // se pasa por encima de ellas al cantar
+      if (i === parts.length - 1) len += P().sostener;                // la última sílaba se suele sostener
       const pause = i < parts.length - 1 ? pauseUnits(p) : 0;   // la pausa final no cuenta
       const tok = { text: p, start: total, len, pause };
       total += len + pause;
@@ -53,7 +53,17 @@
     return Math.min(1, Math.max(0, p / Math.max(0.05, rampa)));
   }
 
-  const PACE_MIN = 140, PACE_MAX = 340;   // ms por sílaba: por encima de PACE_MAX el relleno se arrastra
+  // Dos modelos de karaoke. "clasico" es el comportamiento de siempre; "nuevo" trae los cambios
+  // pensados para canciones lentas. Se puede cambiar en Ajustes y comparar al momento.
+  let MODELO = 'clasico';
+  const PARAMS = {
+    clasico: { paceMax: 420, pctl: 0.5, estirar: 1.4, vecinos: 1.5, atonas: false, sostener: 0 },
+    nuevo: { paceMax: 340, pctl: 0.35, estirar: 1.2, vecinos: 2.5, atonas: true, sostener: 0.8 }
+  };
+  const P = () => PARAMS[MODELO] || PARAMS.clasico;
+  function setModel(m) { MODELO = (m === 'nuevo') ? 'nuevo' : 'clasico'; }
+
+  const PACE_MIN = 140;
   const pctl = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
 
   /**
@@ -70,7 +80,7 @@
     }
     if (ratios.length < 3) return 260;
     ratios.sort((a, b) => a - b);
-    return Math.min(PACE_MAX, Math.max(PACE_MIN, pctl(ratios, 0.35)));
+    return Math.min(P().paceMax, Math.max(PACE_MIN, pctl(ratios, P().pctl)));
   }
 
   /**
@@ -85,14 +95,14 @@
       const gap = lines[i + 1].t - l.t;
       const r = gap / m.total;
       // se descartan los huecos desproporcionados (instrumentales), no las zonas lentas de verdad
-      return gap > 0 && gap <= 7000 && r <= globalPace * 2.5 ? r : null;
+      return gap > 0 && gap <= 7000 && r <= globalPace * P().vecinos ? r : null;
     });
     return lines.map((_, i) => {
       const v = [];
       for (let k = Math.max(0, i - 3); k <= Math.min(lines.length - 1, i + 3); k++) if (ratio[k] != null) v.push(ratio[k]);
       if (v.length < 2) return globalPace;
       v.sort((a, b) => a - b);
-      return Math.min(PACE_MAX, Math.max(PACE_MIN, pctl(v, 0.35)));
+      return Math.min(P().paceMax, Math.max(PACE_MIN, pctl(v, P().pctl)));
     });
   }
 
@@ -100,10 +110,10 @@
   function fillDuration(gapMs, totalUnits, paceMs) {
     const expected = totalUnits * paceMs;
     // Línea cantada de corrido (el hueco es casi lo que dura cantarla): el hueco real es mejor que la estimación
-    if (gapMs <= expected * 1.2) return Math.max(350, gapMs * (gapMs >= expected ? 0.97 : 0.95));
+    if (gapMs <= expected * P().estirar) return Math.max(350, gapMs * (gapMs >= expected ? 0.97 : 0.95));
     // Hueco mucho mayor: después de cantar hay una pausa. El relleno termina con la voz y espera,
     // en vez de arrastrarse hasta la línea siguiente (es lo que estropeaba las canciones lentas).
-    return Math.max(350, Math.min(gapMs * 0.9, expected));
+    return Math.max(350, Math.min(gapMs * (MODELO === 'nuevo' ? 0.9 : 0.95), expected));
   }
 
   /** Progreso de la palabra i cuando la letra trae tiempos reales por palabra. */
@@ -153,7 +163,7 @@
     return out.slice(k);
   }
 
-  const api = { localPaces, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
+  const api = { setModel, localPaces, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.LyricsTiming = api;
 })(typeof window !== 'undefined' ? window : globalThis);

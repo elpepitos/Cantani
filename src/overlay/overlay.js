@@ -27,6 +27,7 @@
 
   // ---------- ajustes -> CSS ----------
   function applySettings(s) {
+    if (window.LyricsTiming && s) window.LyricsTiming.setModel(s.karaokeModelo);
     S = s;
     root.style.setProperty('--font', `'${s.fontFamily}'`);
     root.style.setProperty('--fs', s.fontSize + 'px');

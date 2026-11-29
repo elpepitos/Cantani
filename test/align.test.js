@@ -73,11 +73,13 @@ console.log('alineación por voz: OK (' + (casos.length * 3) + ' canciones + 4 t
 // Palabras de apoyo y sílaba final sostenida
 {
   const T = require('../src/overlay/timing');
+  T.setModel('nuevo');
   const m = T.lineModel('de la casa grande');
   assert.ok(m.tokens[0].len < 1, 'las palabras átonas pesan menos');
   assert.ok(m.tokens[3].len > T.syllables('grande'), 'la última sílaba se sostiene');
   const n = T.lineModel('corre rapido ahora');
   assert.ok(n.tokens[0].len === T.syllables('corre'), 'una palabra con contenido no se descuenta');
+  T.setModel('clasico');
 }
 
 console.log('curva de voz y modelo de sílabas: OK');

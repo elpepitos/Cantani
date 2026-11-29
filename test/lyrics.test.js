@@ -291,10 +291,24 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
 }
 
 
+// El modelo "clásico" (el de siempre) no debe cambiar: es el que queda por defecto
+{
+  T.setModel('clasico');
+  const m = T.lineModel('de la casa grande');
+  assert.strictEqual(m.tokens[0].len, 1, 'clásico: las palabras átonas no se descuentan');
+  assert.strictEqual(m.tokens[3].len, T.syllables('grande'), 'clásico: la última sílaba no se alarga');
+  const ts = [7890, 9860, 12060, 15850, 19620, 23170, 25520, 27430, 29440, 31340, 33300, 35200, 37100, 39000];
+  const slow = ts.map((t) => ({ t, text: 'tengo un angel pequeño que me cuida' }));
+  const ms = slow.map((l) => T.lineModel(l.text));
+  const lp = T.localPaces(slow, ms, T.songPace(slow, ms));
+  assert.ok(T.fillDuration(1970, ms[0].total, lp[0]) >= 1970 * 0.9, 'clásico: el hueco corto se usa entero');
+}
+
 // Relleno en canciones lentas (tiempos reales de "Little Angel - alternative version"):
 // donde hay pausa entre líneas el relleno termina con la voz en vez de arrastrarse hasta la siguiente
 {
   const ts = [7890, 9860, 12060, 15850, 19620, 23170, 25520, 27430, 29440, 31340, 33300, 35200, 37100, 39000];
+  T.setModel('nuevo');
   const slow = ts.map((t) => ({ t, text: 'tengo un angel pequeño que me cuida' }));
   const ms = slow.map((l) => T.lineModel(l.text));
   const lp = T.localPaces(slow, ms, T.songPace(slow, ms));
@@ -308,6 +322,7 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   const mf = fast.map((l) => T.lineModel(l.text));
   const lpf = T.localPaces(fast, mf, T.songPace(fast, mf));
   assert.ok(T.fillDuration(1700, mf[0].total, lpf[0]) >= 1700 * 0.9, 'canción rápida: el relleno ocupa el hueco');
+  T.setModel('clasico');
 }
 
 
