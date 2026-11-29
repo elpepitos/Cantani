@@ -20,12 +20,19 @@
   }
 
   /** Modelo de una línea: cada palabra con su tramo [start, start+len] y su pausa posterior. */
+  // Palabras de apoyo (artículos, preposiciones, pronombres átonos): se cantan más rápido que el resto
+  const ATONAS = new Set(('el la los las un una unos unas de del al a ante bajo con contra desde en entre hacia hasta para por segun sin so sobre tras y e o u ni que se me te lo le les nos os su sus mi mis tu tus es son fue era ' +
+    'the a an of to in on at for and or but is are was were be been it its i you he she we they my your his her').split(' '));
+
   function lineModel(text) {
     const parts = String(text || '').split(/\s+/).filter(Boolean);
     let total = 0;
     const tokens = parts.map((p, i) => {
-      const len = syllables(p);
-      const pause = i < parts.length - 1 ? pauseUnits(p) : 0; // la pausa final no cuenta
+      const limpia = p.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+      let len = syllables(p);
+      if (len === 1 && ATONAS.has(limpia)) len = 0.7;          // se pasa por encima de ellas al cantar
+      if (i === parts.length - 1) len += 0.8;                   // la última sílaba se suele sostener
+      const pause = i < parts.length - 1 ? pauseUnits(p) : 0;   // la pausa final no cuenta
       const tok = { text: p, start: total, len, pause };
       total += len + pause;
       return tok;

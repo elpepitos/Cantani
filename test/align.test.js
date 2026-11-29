@@ -49,3 +49,35 @@ for (const [nombre, opt] of casos) {
 }
 
 console.log('alineación por voz: OK (' + (casos.length * 3) + ' canciones + 4 trampas)');
+
+// Avance de la voz dentro de una línea (para que el relleno karaoke la siga)
+{
+  const lin = (d) => Math.pow(10, d / 20);
+  const h = [];
+  for (let p = 0; p <= 3000; p += 20) { const voz = p < 1000 || p > 2000; h.push({ p, v: lin(voz ? -24 : -50), a: lin(-20) }); }
+  const c = A.lineCurve(h, 0, 3000);
+  assert.ok(c && c.length === 16, 'devuelve la curva');
+  assert.strictEqual(c[0], 0); assert.strictEqual(c[15], 255);
+  // en el silencio de en medio la curva no avanza (el relleno se queda quieto)
+  const medio = c.slice(5, 11);
+  assert.ok(Math.max(...medio) - Math.min(...medio) <= 6, 'se para en el silencio: ' + medio.join(','));
+  assert.ok(c[4] < c[11], 'avanza antes y después del silencio');
+  // nivel plano (no se distingue la voz): no se inventa una curva
+  const plano = [];
+  for (let p = 0; p <= 3000; p += 20) plano.push({ p, v: lin(-30), a: lin(-20) });
+  assert.strictEqual(A.lineCurve(plano, 0, 3000), null);
+  // línea demasiado corta
+  assert.strictEqual(A.lineCurve(h, 0, 300), null);
+}
+
+// Palabras de apoyo y sílaba final sostenida
+{
+  const T = require('../src/overlay/timing');
+  const m = T.lineModel('de la casa grande');
+  assert.ok(m.tokens[0].len < 1, 'las palabras átonas pesan menos');
+  assert.ok(m.tokens[3].len > T.syllables('grande'), 'la última sílaba se sostiene');
+  const n = T.lineModel('corre rapido ahora');
+  assert.ok(n.tokens[0].len === T.syllables('corre'), 'una palabra con contenido no se descuenta');
+}
+
+console.log('curva de voz y modelo de sílabas: OK');

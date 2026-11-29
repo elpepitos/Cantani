@@ -341,4 +341,34 @@ function retime(res, lines) {
   return out;
 }
 
-module.exports = { voiceSegments, matchLines, matchScaled, matchDrift, driftCurve, curveAt, retime, smooth, median, pctl, DB };
+
+/**
+ * Cómo avanza la voz DENTRO de una línea: fracción de tiempo cantado acumulada en `n` puntos.
+ * Sirve para que el relleno karaoke siga a la voz real (si el cantante hace una pausa a mitad de verso,
+ * el relleno se para ahí en vez de seguir deslizándose).
+ * Devuelve `n` enteros 0..255, o null si no hay audio suficiente.
+ */
+function lineCurve(hops, s, e, n = 16, opt = {}) {
+  const o = { thrQ: 0.55, ...opt };
+  if (!hops || e - s < 400) return null;
+  const dentro = hops.filter((h) => h.p >= s && h.p <= e);
+  if (dentro.length < 12) return null;
+  const lv = smooth(dentro.map((h) => DB(h.v)), 3);
+  const lo = pctl(lv, 0.1), hi = pctl(lv, 0.9);
+  if (hi - lo < 4) return null;                                  // nivel plano: no se distingue nada
+  const thr = lo + (hi - lo) * o.thrQ;
+  const voz = lv.map((x) => (x > thr ? 1 : 0));
+  const cum = [];
+  let acc = 0;
+  for (const x of voz) { acc += x; cum.push(acc); }
+  if (acc < 6) return null;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const idx = Math.min(cum.length - 1, Math.round((i / (n - 1)) * (cum.length - 1)));
+    out.push(Math.round((cum[idx] / acc) * 255));
+  }
+  out[0] = 0; out[n - 1] = 255;
+  return out;
+}
+
+module.exports = { voiceSegments, lineCurve, matchLines, matchScaled, matchDrift, driftCurve, curveAt, retime, smooth, median, pctl, DB };

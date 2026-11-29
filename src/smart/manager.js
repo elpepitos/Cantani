@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { median } = require('./onset');
-const { voiceSegments, matchLines, retime } = require('./align');
+const { voiceSegments, matchLines, retime, lineCurve } = require('./align');
 
 const MAX_CAPTURE_MS = 12 * 60 * 1000;   // tope de seguridad por canción
 const RETRY_AFTER_MS = 7 * 24 * 3600 * 1000;
@@ -208,6 +208,14 @@ class SmartManager {
     this.o.log(`modo inteligente: tramos ${segs.length} · ${JSON.stringify({ off: res.offsetMs, cob: res.coverage, sep: res.sep, res: res.residualMs, esc: res.escala, no: res.reason })}`);
     if (!res.apply) { this.note = `buscando… (${res.reason || 'sin datos'})`; return; }
     const list = retime(res, s.lines);
+    // Para cada línea medida, cómo avanza la voz dentro de ella (el relleno karaoke la seguirá)
+    const porT = new Map(res.matched.map((x) => [x.t, x]));
+    for (const it of list) {
+      const mt = porT.get(it.t);
+      if (!mt || mt.dentro) continue;
+      const c = lineCurve(hops, mt.s, mt.e);
+      if (c) it.curve = c;
+    }
     if (list.length < 8) { this.note = 'buscando… (pocas líneas)'; return; }
     const medidas = list.filter((x) => x.medido).length;
 

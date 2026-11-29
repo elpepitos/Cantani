@@ -54,6 +54,16 @@
   }
 
   // ---------- construir letras ----------
+  /** Interpola la curva de avance de voz (valores 0..255) en una fracción 0..1. */
+  function curveAt(c, frac) {
+    const n = c.length;
+    if (!n) return frac;
+    const x = clamp(frac, 0, 1) * (n - 1);
+    const i = Math.min(n - 2, Math.floor(x));
+    const a = c[i], b = c[i + 1];
+    return (a + (b - a) * (x - i)) / 255;
+  }
+
   function setLines(arr) {
     clearTimeout(msgTimer);
     lines = window.LyricsTiming.cleanIntro(arr || []);
@@ -70,7 +80,7 @@
       div.className = 'line';
       const span = document.createElement('span');
       span.className = 't';
-      const info = { list: [], total: 0, real: false, fillMs: 0, realWords: null, learned: (l._dur ? { lead: 0, dur: l._dur } : learned.get(l.t)) || null };
+      const info = { list: [], total: 0, real: false, fillMs: 0, realWords: null, learned: (l._dur ? { lead: 0, dur: l._dur, curve: l._curve } : learned.get(l.t)) || null };
       const addWord = (txt, extra) => {
         const ws = document.createElement('span');
         ws.className = 'w';
@@ -171,7 +181,10 @@
       const lo = info.fillMs * 0.4, hi = info.fillMs * 2.5;
       const dur = Math.min(hi, Math.max(lo, L.dur));
       const lead2 = Math.max(-1200, Math.min(1500, L.lead));
-      const doneL = clamp((pos + lead - (lines[j].t + lead2)) / dur, 0, 1) * info.total;
+      const frac = clamp((pos + lead - (lines[j].t + lead2)) / dur, 0, 1);
+      // Si el modo inteligente midió cómo avanza la voz dentro de la línea, el relleno la sigue:
+      // se para donde el cantante se para y corre donde canta rápido.
+      const doneL = (L.curve ? curveAt(L.curve, frac) : frac) * info.total;
       for (const w of info.list) setWp(w, T.wordProgress(w, doneL));
       return;
     }
@@ -252,7 +265,7 @@
     const m = new Map(retimeList.map((r) => [r.t, r]));
     return arr.map((l) => {
       const r = m.get(l.t);
-      return r ? { ...l, t: r.t2, _dur: r.dur || 0 } : l;
+      return r ? { ...l, t: r.t2, _dur: r.dur || 0, _curve: r.curve || null } : l;
     }).sort((a, b) => a.t - b.t);
   }
 
