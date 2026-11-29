@@ -391,6 +391,36 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.ok(Math.abs(T.realWordProgress([{ t: 1000 }, { t: 2000 }], 0, 1500, 3000) - 0.5) < 0.01, 'sin duración, hasta la siguiente');
 }
 
+
+// Versiones aceleradas/ralentizadas: la letra del original se estira por el factor exacto de duración
+{
+  const L = require('../src/lyrics');
+  const variantes = ['For my girl - slowed', 'Wyw my sweetie #JerseyClub - Slowed', 'SMOKE IT OFF! (Slowed + Reverb)', 'Monaco - sped up', 'DtMF (Nightcore)'];
+  const noVariantes = ['FEEL ME?? - Red Bull Symphonic', 'little angel (alternative version)', 'Say So', 'Fine'];
+  variantes.forEach((t) => assert.ok(L.isSpeedVariant(t), 'es versión de velocidad: ' + t));
+  noVariantes.forEach((t) => assert.ok(!L.isSpeedVariant(t), 'NO es versión de velocidad: ' + t));
+  assert.strictEqual(L.baseTitle('For my girl - slowed'), 'For my girl');
+  assert.strictEqual(L.baseTitle('SMOKE IT OFF! (Slowed + Reverb)'), 'SMOKE IT OFF!');
+  assert.strictEqual(L.baseTitle('Say So'), 'Say So');
+  // el estirado afecta a líneas y palabras, incluidas sus duraciones
+  const orig = [{ t: 1000, text: 'a', words: [{ t: 1000, d: 200, text: 'a' }] }, { t: 5000, text: 'b' }];
+  const lento = L.rescale(orig, 1.25);
+  assert.strictEqual(lento[0].t, 1250);
+  assert.strictEqual(lento[1].t, 6250);
+  assert.strictEqual(lento[0].words[0].d, 250);
+  // una canción de 3:00 ralentizada a 3:45 => factor 1,25 exacto
+  assert.strictEqual(Math.round((225 / 180) * 100) / 100, 1.25);
+}
+
+// Relleno palabra a palabra cuando los tiempos son estimados
+{
+  const tok = { start: 0, len: 2 };
+  assert.strictEqual(T.wordProgress(tok, 0, 0.35), 0);
+  assert.ok(T.wordProgress(tok, 0.7, 0.35) === 1, 'se llena pronto y se queda');
+  assert.ok(T.wordProgress(tok, 1, 1) === 0.5, 'el modo deslizante sigue disponible');
+  assert.strictEqual(T.wordProgress(tok, -1, 0.35), 0, 'nunca negativo');
+}
+
 // OffsetStore.learned
 {
   const os = require('../src/offsets');

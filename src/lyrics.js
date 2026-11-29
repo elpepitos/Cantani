@@ -105,6 +105,38 @@ async function lrclibSearch(c, durationSec) {
   return synced[0];
 }
 
+// Versiones que son la MISMA grabación acelerada o ralentizada: sus letras se pueden calcular
+// exactamente a partir de las del original, multiplicando los tiempos.
+const SPEED_RE = /\b(slowed|slow(ed)? ?(down|\+ ?reverb|and reverb)?|ralentizad[ao]|sped ?up|speed ?up|spedup|acelerad[ao]|nightcore|daycore)\b/i;
+
+/** Título sin la coletilla de velocidad: "For my girl - slowed" -> "For my girl". */
+function baseTitle(title) {
+  let t = String(title || '');
+  t = t.replace(/\s*[([{][^)\]}]*\b(slowed|sped ?up|speed ?up|nightcore|daycore|reverb)\b[^)\]}]*[)\]}]/gi, '');
+  t = t.replace(/\s*[-–—]\s*[^-–—]*\b(slowed|sped ?up|speed ?up|nightcore|daycore|reverb)\b.*$/i, '');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+/** ¿El título dice que es una versión acelerada o ralentizada? */
+function isSpeedVariant(title) {
+  const t = String(title || '');
+  const m = t.match(/\s[-–—]\s(.+)$/) || t.match(/[([{]([^)\]}]+)[)\]}]\s*$/);
+  return !!(m && SPEED_RE.test(m[1])) && baseTitle(t).length > 1;
+}
+
+/**
+ * Estira o encoge unos tiempos: una versión "slowed" es la original multiplicada por un factor.
+ * Se aplica a las líneas y, si las hay, a cada palabra.
+ */
+function rescale(lines, factor) {
+  const f = (t) => Math.round(t * factor);
+  return lines.map((l) => {
+    const out = { ...l, t: f(l.t) };
+    if (l.words) out.words = l.words.map((w) => ({ ...w, t: f(w.t), d: Number.isFinite(w.d) ? Math.max(60, Math.round(w.d * factor)) : w.d }));
+    return out;
+  });
+}
+
 const VERSION_RE = /\b(red bull|symphonic|sinf[oó]nic|live|en vivo|ac[uú]stic|acoustic|unplugged|slowed|sped ?up|speed ?up|remix|rmx|version|versi[oó]n|edit|mix|instrumental|karaoke|demo|session|sessions|tiny desk|mtv|radio edit|extended|club|vip|reverb)\b/i;
 
 /**
@@ -149,7 +181,7 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   const strict = isStrictSource(track.app);
   const tol = strict ? 6 : 25; // en YouTube la duración incluye intros/outros del video
   const key = crypto.createHash('sha1')
-    .update(`v7|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
+    .update(`v8|${mode}|${track.artist}|${track.title}|${Math.round(durationSec / 5)}`.toLowerCase()).digest('hex');
   const cacheFile = cacheDir ? path.join(cacheDir, key + '.json') : null;
   try {
     if (cacheFile && fs.existsSync(cacheFile)) {
@@ -194,6 +226,37 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
     }
     return null;
   };
+  // 0) Versión acelerada o ralentizada: se cogen las letras del ORIGINAL y se estiran por el factor exacto
+  //    de duración. Es la misma grabación a otra velocidad, así que el resultado es exacto, no una estimación.
+  if (isSpeedVariant(track.title) && durationSec) {
+    const base = { artist: cleanArtist(track.artist), title: baseTitle(cleanTitle(track.title)) };
+    try {
+      let orig = null;
+      try {
+        const w = await fetchWordLyrics(base, 0, 0);                 // sin filtro de duración: la original dura otra cosa
+        if (w) orig = { lines: w.lines, duration: w.duration, source: w.source };
+      } catch { /* servicio caído */ }
+      if (!orig) {
+        const u = new URL('https://lrclib.net/api/search');
+        u.searchParams.set('track_name', base.title);
+        if (base.artist) u.searchParams.set('artist_name', base.artist);
+        const arr = await getJson(u);
+        const hit = (Array.isArray(arr) ? arr : []).filter(hasSynced)
+          .filter((x) => norm(x.trackName) === norm(base.title) && x.duration > 30)
+          .sort((a, b) => b.duration - a.duration)[0];
+        if (hit) orig = { lines: parseLrc(hit.syncedLyrics), duration: hit.duration, source: 'LRCLIB' };
+      }
+      const factor = orig && orig.duration ? durationSec / orig.duration : 0;
+      if (orig && orig.lines.length && factor >= 0.6 && factor <= 1.6 && Math.abs(factor - 1) > 0.02) {
+        const lines = rescale(orig.lines, factor);
+        const fin = lines[lines.length - 1].t;
+        if (fin < durationSec * 1000 + 5000) {                        // comprobación: la letra cabe en la canción
+          return save({ lines, approx: false, duration: durationSec, source: `${orig.source} ×${factor.toFixed(2)} (versión ${factor > 1 ? 'ralentizada' : 'acelerada'})` });
+        }
+      }
+    } catch { /* sin red: se sigue por el camino normal */ }
+  }
+
   // 1) Letras con tiempo POR PALABRA: es lo mejor que hay para el karaoke, así que se intenta primero.
   //    Solo se aceptan si la duración coincide casi exacta (con otra versión los tiempos no valdrían).
   if (durationSec) {
@@ -232,4 +295,4 @@ async function fetchLyrics(track, cacheDir, mode = 'ytm-first') {
   return fallback ? save(fallback) : null;
 }
 
-module.exports = { parseLrc, cleanTitle, cleanArtist, buildCandidates, fetchLyrics, isStrictSource, hasVersionTag, pickExactVersion };
+module.exports = { parseLrc, cleanTitle, cleanArtist, buildCandidates, fetchLyrics, isStrictSource, hasVersionTag, pickExactVersion, isSpeedVariant, baseTitle, rescale };

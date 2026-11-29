@@ -64,6 +64,9 @@
     return (a + (b - a) * (x - i)) / 255;
   }
 
+  /** Con tiempos estimados, cada palabra se llena de golpe (0.35) en vez de arrastrarse (1). */
+  function rampa() { return S && S.fillStyle === 'suave' ? 1 : 0.35; }
+
   function setLines(arr) {
     clearTimeout(msgTimer);
     lines = window.LyricsTiming.cleanIntro(arr || []);
@@ -185,11 +188,11 @@
       // Si el modo inteligente midió cómo avanza la voz dentro de la línea, el relleno la sigue:
       // se para donde el cantante se para y corre donde canta rápido.
       const doneL = (L.curve ? curveAt(L.curve, frac) : frac) * info.total;
-      for (const w of info.list) setWp(w, T.wordProgress(w, doneL));
+      for (const w of info.list) setWp(w, T.wordProgress(w, doneL, L.curve ? 1 : rampa()));
       return;
     }
     const done = clamp((pos + lead - lines[j].t) / (info.fillMs * scale), 0, 1) * info.total;
-    for (const w of info.list) setWp(w, T.wordProgress(w, done));
+    for (const w of info.list) setWp(w, T.wordProgress(w, done, rampa()));
   }
 
   function toast(text, ms = 1400) {

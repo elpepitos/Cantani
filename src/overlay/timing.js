@@ -41,8 +41,16 @@
   }
 
   /** Progreso (0..1) de una palabra cuando la línea lleva `done` unidades cantadas. */
-  function wordProgress(tok, done) {
-    return Math.min(1, Math.max(0, (done - tok.start) / tok.len));
+  /**
+   * Avance del relleno dentro de una palabra.
+   * Con tiempos estimados (sin datos por palabra) no sabemos dónde va el cantante DENTRO de la palabra,
+   * así que arrastrar el borde despacio enseña un error que no podemos evitar. `rampa` hace que la palabra
+   * se llene en la primera parte de su tiempo y luego se quede llena: se ve intencionado y aguanta
+   * mucho mejor los desajustes de una o dos décimas.
+   */
+  function wordProgress(tok, done, rampa = 1) {
+    const p = (done - tok.start) / tok.len;
+    return Math.min(1, Math.max(0, p / Math.max(0.05, rampa)));
   }
 
   const PACE_MIN = 140, PACE_MAX = 340;   // ms por sílaba: por encima de PACE_MAX el relleno se arrastra

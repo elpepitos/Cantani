@@ -21,6 +21,7 @@ const DEFAULTS = {
   lightMode: true,
   smartMode: false,
   karaoke: true,
+  fillStyle: 'palabra',
   fillLeadMs: 0,
   fillScalePct: 100,
   float: true,
