@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   onCalibrateFirst: (cb) => on('calibrateFirst', cb),
   copyReport: () => ipcRenderer.invoke('report:copy'),
   dumpSmart: () => ipcRenderer.invoke('smart:dump'),
+  probeSmart: () => ipcRenderer.invoke('smart:probe'),
   onDiag: (cb) => on('diag', cb),
   setOffset: (ms) => ipcRenderer.invoke('offset:set', ms),
   adjustOffset: (delta) => ipcRenderer.invoke('offset:adjust', delta),

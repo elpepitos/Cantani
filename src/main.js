@@ -377,6 +377,12 @@ function registerIpc() {
     screen.getAllDisplays().map((d, i) => ({ index: i, label: `Pantalla ${i + 1} (${d.bounds.width}×${d.bounds.height})${d.id === screen.getPrimaryDisplay().id ? ' — principal' : ''}` }))
   );
   ipcMain.handle('report:copy', () => { const r = buildReport(); clipboard.writeText(r); return r.length; });
+  ipcMain.handle('smart:probe', async () => {
+    if (!smartMgr) return { ok: false, error: 'no disponible' };
+    const r = await smartMgr.probe();
+    state.logs.push(new Date().toISOString().slice(11, 19) + ' comprobación de audio: ' + JSON.stringify(r));
+    return r;
+  });
   ipcMain.handle('smart:dump', () => {
     try {
       const d = smartMgr && smartMgr.dump();
@@ -408,6 +414,7 @@ app.whenReady().then(() => {
     hasManual: (k) => offsets.has(k),
     getOffset: (k) => offsets.get(k),
     enabled: () => !!store.get().smartMode,
+    notify: (text) => broadcast('toast', { text, ms: 3000 }),
     retime: (k, list) => {
       if (state.songKey !== k) return;
       const n = list && list.length ? list.length : 0;

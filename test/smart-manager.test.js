@@ -123,3 +123,34 @@ console.log('modo inteligente: 6 escenarios OK');
   assert.strictEqual(enviadas.length, antes + 1, 'reaplica lo ya medido sin volver a escuchar');
   console.log('seguridad (deshacer, reinicio, memoria): OK');
 }
+
+// La comprobación de audio contesta sí o no, sin quedarse colgada
+{
+  const ipc = new EventEmitter();
+  const w = { webContents: {}, isDestroyed() { return !!this.dead; }, destroy() { this.dead = true; }, removeMenu() {}, loadFile() {}, on() {} };
+  class BW { constructor() { w.dead = false; return w; } }
+  const hacer = () => new SmartManager({ BrowserWindow: BW, session: { defaultSession: { setDisplayMediaRequestHandler() {} } }, desktopCapturer: {}, ipcMain: ipc },
+    { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'smp-')), log: () => {}, hasManual: () => false, getOffset: () => 0, enabled: () => true, retime: () => {} });
+  (async () => {
+    // a) Windows manda audio: contesta que sí, con el nivel
+    const m1 = hacer();
+    const p1 = m1.probe(120);
+    const lin = (d) => Math.pow(10, d / 20);
+    ipc.emit('smart:hops', { sender: w.webContents }, { at: Date.now(), v: Array(25).fill(lin(-24)), a: Array(25).fill(lin(-18)) });
+    const r1 = await p1;
+    assert.ok(r1.ok && !r1.silencio && Math.abs(r1.voz + 24) < 1, 'detecta audio: ' + JSON.stringify(r1));
+
+    // b) todo en silencio: lo dice en vez de dar por bueno
+    const m2 = hacer();
+    const p2 = m2.probe(120);
+    ipc.emit('smart:hops', { sender: w.webContents }, { at: Date.now(), v: Array(25).fill(lin(-90)), a: Array(25).fill(lin(-90)) });
+    const r2 = await p2;
+    assert.ok(r2.ok && r2.silencio, 'avisa de silencio: ' + JSON.stringify(r2));
+
+    // c) Windows no manda nada: contesta que no (y no se queda esperando)
+    const m3 = hacer();
+    const r3 = await m3.probe(80);
+    assert.ok(!r3.ok && r3.error, 'avisa de que no oye: ' + JSON.stringify(r3));
+    console.log('comprobación de audio: OK');
+  })().catch((e) => { console.error(e); process.exit(1); });
+}

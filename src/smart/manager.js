@@ -43,7 +43,9 @@ class SmartManager {
       this.o.log('modo inteligente: ' + m);
       // Algunas versiones de Windows no dan el audio sin conceder también la pantalla: se reintenta una vez así
       if (!this.withVideo) { this.withVideo = true; this.handlerSet = false; this._close(); this._openWindow(); return; }
-      this.status = 'error: ' + m; this._close(); this.s = null;
+      this.status = 'error: ' + m; this.probeError = m;
+      if (this.probing) this.probing.fin({ ok: false, error: m });
+      this._close(); this.s = null;
     });
   }
 
@@ -71,6 +73,7 @@ class SmartManager {
     if (prev && !firm && (prev.fails || 1) >= SOFT_TRIES) { this.status = 'no se pudo medir'; return; }
     this.s = { key, startedAt: Date.now(), hops: [], log: [], lines: null, applied: null, confirms: 0, doubts: 0, lastN: 0, done: false, lastPos: null, at: 0 };
     this.status = 'arrancando captura';
+    if (this.o.notify) this.o.notify('Modo inteligente: escuchando esta canción…');
     this._openWindow();
   }
 
@@ -99,6 +102,38 @@ class SmartManager {
   }
 
   stop() { this._finish(); }
+
+  /**
+   * Comprueba en unos segundos si Windows nos está dando el audio del sistema y a qué nivel.
+   * Sirve para saber de una vez si el modo inteligente puede trabajar en este ordenador.
+   */
+  probe(ms = 4000) {
+    return new Promise((resolve) => {
+      if (this.probing) { resolve({ ok: false, error: 'ya hay una comprobación en marcha' }); return; }
+      const abierta = !!(this.win && !this.win.isDestroyed());
+      const fin = (r) => {
+        if (!this.probing) return;
+        clearTimeout(this.probing.timer);
+        this.probing = null;
+        if (!abierta && !this.s) this._close();
+        resolve(r);
+      };
+      this.probing = { niveles: [], fin, timer: setTimeout(() => {
+        const n = this.probing ? this.probing.niveles : [];
+        if (!n.length) { fin({ ok: false, error: this.probeError || 'Windows no mandó audio' }); return; }
+        const dbv = median(n.map((x) => x.v)), dba = median(n.map((x) => x.a));
+        fin({ ok: true, muestras: n.length, voz: Math.round(dbv * 10) / 10, total: Math.round(dba * 10) / 10, silencio: dba < -55 });
+      }, ms) };
+      this.probeError = null;
+      if (!abierta) {
+        this.probeOnly = true;
+        this._openWindowForce();
+      }
+    });
+  }
+
+  /** Abre la ventana de captura aunque no haya sesión (solo para la comprobación). */
+  _openWindowForce() { const s = this.s; this.s = this.s || { probe: true }; this._openWindow(); if (!s && this.s && this.s.probe) this.s = null; }
 
   /** Datos medidos (para depurar con audio real): nivel de voz y nivel total, más los tiempos de la letra. */
   dump() {
@@ -146,6 +181,10 @@ class SmartManager {
   }
 
   _onHops(ev, d) {
+    if (this.probing && d && Array.isArray(d.v) && d.v.length) {
+      const db = (x) => 20 * Math.log10(x + 1e-5);
+      for (let i = 0; i < d.v.length; i++) this.probing.niveles.push({ v: db(d.v[i]), a: db(d.a[i]) });
+    }
     const s = this.s;
     if (!s || s.done || !this._mine(ev) || !d || !Array.isArray(d.v)) return;
     const n = d.v.length;
