@@ -1,31 +1,23 @@
-// Mide la energía (RMS) cada 20 ms: entrada 0 = audio filtrado a la banda de la voz (300–3400 Hz), entrada 1 = audio completo.
-class BandMeter extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.n = 0; this.sv = 0; this.sa = 0; this.v = []; this.a = [];
-  }
-  static mono(chans, i) {
-    if (!chans || !chans.length) return 0;
-    let s = 0;
-    for (let c = 0; c < chans.length; c++) s += chans[c][i];
-    return s / chans.length;
-  }
+// Mide el nivel (RMS) de su entrada cada 20 ms y lo manda en lotes de medio segundo.
+// Se usan DOS de estos: uno con el sonido filtrado a la banda de la voz y otro con el sonido completo,
+// porque un solo nodo con dos entradas no separaba bien las dos medidas en todos los equipos.
+class Meter extends AudioWorkletProcessor {
+  constructor() { super(); this.n = 0; this.s = 0; this.out = []; }
   process(inputs) {
-    const band = inputs[0], full = inputs[1];
-    const len = (band && band[0] && band[0].length) || (full && full[0] && full[0].length) || 0;
+    const ch = inputs[0];
+    const len = (ch && ch[0] && ch[0].length) || 0;
     for (let i = 0; i < len; i++) {
-      const x = BandMeter.mono(band, i), y = BandMeter.mono(full, i);
-      this.sv += x * x; this.sa += y * y; this.n++;
+      let x = 0;
+      for (let c = 0; c < ch.length; c++) x += ch[c][i];
+      x /= ch.length;
+      this.s += x * x; this.n++;
       if (this.n >= 320) {                       // 320 muestras a 16 kHz = 20 ms
-        this.v.push(Math.sqrt(this.sv / this.n)); this.a.push(Math.sqrt(this.sa / this.n));
-        this.n = 0; this.sv = 0; this.sa = 0;
-        if (this.v.length >= 25) {               // se envía cada 0,5 s
-          this.port.postMessage({ v: this.v, a: this.a });
-          this.v = []; this.a = [];
-        }
+        this.out.push(Math.sqrt(this.s / this.n));
+        this.n = 0; this.s = 0;
+        if (this.out.length >= 25) { this.port.postMessage(this.out); this.out = []; }
       }
     }
     return true;
   }
 }
-registerProcessor('band-meter', BandMeter);
+registerProcessor('meter', Meter);

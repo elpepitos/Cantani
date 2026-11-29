@@ -40,11 +40,17 @@
     };
     src.connect(hp); hp.connect(lp);
     if (conWorklet) {
-      const meter = new AudioWorkletNode(ctx, 'band-meter', { numberOfInputs: 2, numberOfOutputs: 1, outputChannelCount: [1] });
-      lp.connect(meter, 0, 0); src.connect(meter, 0, 1);
-      meter.connect(mute);
-      meter.port.onmessage = (e) => mandar(e.data.v, e.data.a);
+      // Dos medidores independientes: uno de la banda de voz y otro del sonido completo
+      const vBuf = [], aBuf = [];
+      const empareja = () => { while (vBuf.length >= 25 && aBuf.length >= 25) mandar(vBuf.splice(0, 25), aBuf.splice(0, 25)); };
+      const mV = new AudioWorkletNode(ctx, 'meter');
+      const mA = new AudioWorkletNode(ctx, 'meter');
+      lp.connect(mV); src.connect(mA);
+      mV.connect(mute); mA.connect(mute);
+      mV.port.onmessage = (e) => { vBuf.push(...e.data); empareja(); };
+      mA.port.onmessage = (e) => { aBuf.push(...e.data); empareja(); };
     } else {
+
       // Medidor clásico: la misma medida (RMS cada 20 ms) con ScriptProcessor
       const N = 1024;
       const mk = (nodo, dest) => { const sp = ctx.createScriptProcessor(N, 1, 1); nodo.connect(sp); sp.connect(dest); return sp; };

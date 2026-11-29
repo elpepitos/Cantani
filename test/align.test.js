@@ -81,3 +81,17 @@ console.log('alineación por voz: OK (' + (casos.length * 3) + ' canciones + 4 t
 }
 
 console.log('curva de voz y modelo de sílabas: OK');
+
+// Equipos donde "banda" y "total" salen casi iguales (la pista de presencia no sirve):
+// el detector debe apañarse solo con el nivel en vez de amplificar ruido.
+{
+  for (const shift of [3500, -2300]) {
+    for (let seed = 1; seed <= 3; seed++) {
+      const r = mk({ instr: 'sinPresencia', shift, seed });
+      const m = A.matchLines(A.voiceSegments(r.hops), r.lines);
+      assert.ok(m.apply, 'sin pista de presencia (semilla ' + seed + '): ' + (m.reason || '?'));
+      assert.ok(Math.abs(m.offsetMs - shift) <= 250, 'error ' + (m.offsetMs - shift) + ' ms');
+    }
+  }
+  console.log('sin pista de banda útil: OK');
+}

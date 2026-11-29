@@ -26,7 +26,7 @@ function mk(opt = {}) {
   for (let p = 0; p <= o.dur; p += o.hop) {
     // base instrumental
     let band = o.bedBandDb, full = o.bedDb;
-    if (o.instr === 'denso') {
+    if (o.instr === 'denso' || o.instr === 'sinPresencia') {
       const golpe = env(p % 900, 0, 220, 60);                  // percusión/acentos constantes
       const cresc = 6 * Math.sin((2 * Math.PI * p) / 24000);   // crescendos lentos de orquesta
       band = o.bedBandDb + 4 * golpe + cresc * 0.6;
@@ -46,7 +46,11 @@ function mk(opt = {}) {
     }
     const sum = (a, b) => 10 * Math.log10(Math.pow(10, a / 10) + Math.pow(10, b / 10));
     const n = () => (rnd() - 0.5) * 2 * o.snr;
-    hops.push({ p, v: lin(sum(band, vb) + n()), a: lin(sum(full, vf) + n()) });
+    const bandaDb = sum(band, vb), totalDb = sum(full, vf);
+    // `sinPresencia`: simula el equipo donde las dos medidas salen casi iguales (no hay pista de banda útil)
+    hops.push(o.instr === 'sinPresencia'
+      ? { p, v: lin(bandaDb + n()), a: lin(bandaDb + 0.3 + n()) }
+      : { p, v: lin(bandaDb + n()), a: lin(totalDb + n()) });
   }
   return { hops, lines, segs, shift: o.shift };
 }

@@ -38,8 +38,14 @@ function voiceSegments(hops, opt = {}) {
     const mad = median(arr.map((x) => Math.abs(x - med))) || 1e-6;
     return arr.map((x) => (x - med) / (1.4826 * mad));
   };
-  const zl = zs(lvl), zp = zs(pres);
-  const score = zl.map((x, i) => o.wLvl * x + o.wPres * zp[i]);
+  // Si "banda / total" no aporta información (equipos donde las dos medidas salen casi iguales),
+  // usarla solo mete ruido amplificado: en ese caso se decide únicamente por el nivel de la banda de voz.
+  const medP = median(pres);
+  const madP = median(pres.map((x) => Math.abs(x - medP)));
+  const util = madP >= 1.0;
+  const wP = util ? o.wPres : 0, wL = util ? o.wLvl : 1;
+  const zl = zs(lvl), zp = util ? zs(pres) : null;
+  const score = zl.map((x, i) => wL * x + (zp ? wP * zp[i] : 0));
   // Umbral automático (Otsu): separa el sonido en dos grupos (con voz / sin voz) sin suponer cuánto se canta.
   // Un percentil fijo fallaba en canciones rápidas, donde la voz ocupa casi todo el tiempo.
   const lo0 = Math.min(...score), hi0 = Math.max(...score), B = 256;
