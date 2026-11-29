@@ -63,7 +63,11 @@
     // "nuevo": la velocidad de canto se mide SOLO en las líneas que se cantan seguidas (donde el hueco
     // es de verdad lo que dura cantarlas) y luego se aplica a todas. Así una canción lenta no arrastra
     // el relleno ni una rápida lo acelera: el error dejaba de ser del reparto y pasaba a ser del hueco.
-    nuevo: { paceMax: 420, pctl: 0.45, estirar: 1.4, vecinos: 2.5, atonas: true, sostener: 0.8, hueco: 0.95, suelo: 0.45, ritmoSeguido: true }
+    // "nuevo": medido sobre 495 líneas reales de canciones con tiempo por palabra. Lo que mejor predice
+    // dónde va la voz es, simplemente, repartir las sílabas a lo largo del hueco hasta la línea siguiente
+    // (el 90 % del hueco). Los refinamientos que probé (sílaba final sostenida, palabras átonas, ritmo por
+    // zonas) no mejoraban el error, así que no están: añadían complicación sin ganancia.
+    nuevo: { paceMax: 420, pctl: 0.45, estirar: 1.4, vecinos: 2.5, atonas: false, sostener: 0, hueco: 0.9, tope: 1.8, ritmoSeguido: true }
   };
   const P = () => PARAMS[MODELO] || PARAMS.clasico;
   function setModel(m) { MODELO = (m === 'nuevo') ? 'nuevo' : 'clasico'; }
@@ -132,8 +136,9 @@
   function fillDuration(gapMs, totalUnits, paceMs) {
     const expected = totalUnits * paceMs;
     if (P().ritmoSeguido) {
-      // La línea dura lo que dicen sus sílabas al ritmo real de la canción; el hueco solo pone el techo.
-      return Math.max(350, Math.min(gapMs * P().hueco, Math.max(gapMs * P().suelo, expected)));
+      // El hueco hasta la línea siguiente es lo que mejor aproxima lo que dura cantarla. El tope evita
+      // que el relleno se arrastre cuando después de la línea viene un instrumental largo.
+      return Math.max(350, Math.min(gapMs * P().hueco, expected * P().tope));
     }
     // Línea cantada de corrido (el hueco es casi lo que dura cantarla): el hueco real es mejor que la estimación
     if (gapMs <= expected * P().estirar) return Math.max(350, gapMs * (gapMs >= expected ? 0.97 : 0.95));

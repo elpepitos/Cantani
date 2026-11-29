@@ -315,18 +315,21 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
     const lp = T.localPaces(l, ms, pace);
     return l.slice(0, 4).map((x, i) => ({ gap: l[i + 1].t - l[i].t, dur: T.fillDuration(l[i + 1].t - l[i].t, ms[i].total, lp[i]) }));
   };
-  // Lenta: se canta en ~2 s y hay 4 s de hueco. El relleno NO debe ocupar los 4 s.
+  // Medido sobre 495 líneas reales con tiempo por palabra: la voz ocupa el 99 % del hueco hasta la
+  // línea siguiente (mediana), así que el relleno debe acompañarla casi hasta el final.
   const lenta = medir(mk([4000, 4200, 3900, 4100, 2000, 1900, 4000, 4100, 2100, 3900], 'tengo un angel pequeño que me cuida'));
   lenta.filter((x) => x.gap > 3500).forEach((x) => {
-    assert.ok(x.dur <= x.gap * 0.65, 'lenta: el relleno no se arrastra hasta la línea siguiente: ' + Math.round(x.dur) + '/' + x.gap);
-    assert.ok(x.dur >= 1500, 'lenta: pero tampoco corre: ' + Math.round(x.dur));
+    assert.ok(x.dur >= x.gap * 0.85 && x.dur <= x.gap * 0.95, 'lenta: el relleno acompaña al hueco: ' + Math.round(x.dur) + '/' + x.gap);
   });
   // Rápida: líneas seguidas, el hueco SÍ es lo que dura cantarlas
   medir(mk([1700, 1750, 1680, 1720, 1700, 1690, 1710, 1700], 'dale que vamos sin parar ahora ya'))
-    .forEach((x) => assert.ok(x.dur >= x.gap * 0.9, 'rápida: el relleno ocupa el hueco: ' + Math.round(x.dur) + '/' + x.gap));
+    .forEach((x) => assert.ok(x.dur >= x.gap * 0.85, 'rápida: el relleno ocupa el hueco: ' + Math.round(x.dur) + '/' + x.gap));
   // Media
   medir(mk([2600, 2500, 2700, 2550, 2600, 2480, 2620, 2500], 'y si te vas no voy a llorar por ti'))
-    .forEach((x) => assert.ok(x.dur >= x.gap * 0.85 && x.dur <= x.gap * 0.98, 'media: ' + Math.round(x.dur) + '/' + x.gap));
+    .forEach((x) => assert.ok(x.dur >= x.gap * 0.85 && x.dur <= x.gap * 0.95, 'media: ' + Math.round(x.dur) + '/' + x.gap));
+  // Tras la línea hay un instrumental largo: ahí sí se corta, para no arrastrarse sin voz
+  const conInstrumental = medir(mk([12000, 2200, 2100, 2300, 2150, 2250, 2200, 2100], 'y si te vas no voy a llorar'));
+  assert.ok(conInstrumental[0].dur < 5000, 'no se arrastra durante el instrumental: ' + Math.round(conInstrumental[0].dur));
   // El ritmo se mide solo en las líneas seguidas: las pausas no deben inflarlo
   const conPausas = mk([4000, 4000, 2000, 1900, 4000, 2000, 3900, 1950], 'tengo un angel pequeño que me cuida');
   const ms2 = conPausas.map((x) => T.lineModel(x.text));
