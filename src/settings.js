@@ -22,7 +22,7 @@ const DEFAULTS = {
   smartMode: false,
   karaoke: true,
   fillStyle: 'suave',
-  karaokeModelo: 'clasico',
+  karaokeModelo: 'nuevo',
   fillLeadMs: 0,
   fillScalePct: 100,
   float: true,

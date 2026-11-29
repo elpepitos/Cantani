@@ -57,8 +57,10 @@
   // pensados para canciones lentas. Se puede cambiar en Ajustes y comparar al momento.
   let MODELO = 'clasico';
   const PARAMS = {
-    clasico: { paceMax: 420, pctl: 0.5, estirar: 1.4, vecinos: 1.5, atonas: false, sostener: 0 },
-    nuevo: { paceMax: 340, pctl: 0.35, estirar: 1.2, vecinos: 2.5, atonas: true, sostener: 0.8 }
+    clasico: { paceMax: 420, pctl: 0.5, estirar: 1.4, vecinos: 1.5, atonas: false, sostener: 0, hueco: 0.95, tope: 1.0 },
+    // "nuevo": la línea dura más de lo que decía la estimación por sílabas. Se llena casi todo el hueco
+    // hasta la línea siguiente, salvo que el hueco sea enorme (un instrumental después de cantar).
+    nuevo: { paceMax: 420, pctl: 0.45, estirar: 1.4, vecinos: 2.5, atonas: true, sostener: 0.8, hueco: 0.9, tope: 1.6 }
   };
   const P = () => PARAMS[MODELO] || PARAMS.clasico;
   function setModel(m) { MODELO = (m === 'nuevo') ? 'nuevo' : 'clasico'; }
@@ -113,7 +115,7 @@
     if (gapMs <= expected * P().estirar) return Math.max(350, gapMs * (gapMs >= expected ? 0.97 : 0.95));
     // Hueco mucho mayor: después de cantar hay una pausa. El relleno termina con la voz y espera,
     // en vez de arrastrarse hasta la línea siguiente (es lo que estropeaba las canciones lentas).
-    return Math.max(350, Math.min(gapMs * (MODELO === 'nuevo' ? 0.9 : 0.95), expected));
+    return Math.max(350, Math.min(gapMs * P().hueco, expected * P().tope));
   }
 
   /** Progreso de la palabra i cuando la letra trae tiempos reales por palabra. */

@@ -314,8 +314,9 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   const lp = T.localPaces(slow, ms, T.songPace(slow, ms));
   const largo = T.fillDuration(3790, ms[2].total, lp[2]);     // hueco largo: hay pausa después de cantar
   const corto = T.fillDuration(1970, ms[0].total, lp[0]);     // hueco corto: se canta de corrido
-  assert.ok(largo <= 3790 * 0.75, 'el hueco largo no se estira entero: ' + largo);
-  assert.ok(largo >= 1500, 'pero el relleno no se dispara: ' + largo);
+  // Medido con el usuario: el relleno acababa mucho antes que la voz, así que ahora cubre casi todo el hueco
+  assert.ok(largo >= 3790 * 0.78, 'el relleno acompaña a la voz hasta el final: ' + largo);
+  assert.ok(largo <= 3790 * 0.95, 'pero deja un respiro antes de la línea siguiente: ' + largo);
   assert.ok(corto >= 1970 * 0.9, 'el hueco corto sí se usa entero: ' + corto);
   // canción rápida (líneas seguidas): se sigue usando el hueco real, como antes
   const fast = Array.from({ length: 12 }, (_, i) => ({ t: i * 1700, text: 'dale que vamos sin parar ahora' }));
@@ -434,6 +435,26 @@ const smp = (P, U, playing = true, extra = {}) => ({ positionMs: P, updatedMs: U
   assert.ok(T.wordProgress(tok, 0.7, 0.35) === 1, 'se llena pronto y se queda');
   assert.ok(T.wordProgress(tok, 1, 1) === 0.5, 'el modo deslizante sigue disponible');
   assert.strictEqual(T.wordProgress(tok, -1, 0.35), 0, 'nunca negativo');
+}
+
+
+// El relleno debe durar casi lo que dura la línea cantada, no acabar mucho antes que la voz
+{
+  T.setModel('nuevo');
+  const pace = 166, unidades = 12;
+  const lenta = T.fillDuration(3790, unidades, pace);      // hueco largo: se canta casi todo
+  assert.ok(lenta >= 3790 * 0.78, 'con hueco de 3,79 s el relleno dura ' + Math.round(lenta) + ' ms');
+  const media = T.fillDuration(2500, 10, pace);
+  assert.ok(media >= 2500 * 0.85, 'hueco de 2,5 s: ' + Math.round(media));
+  const rapida = T.fillDuration(1700, 9, pace);
+  assert.ok(rapida >= 1700 * 0.9, 'líneas seguidas: se usa el hueco entero');
+  // tras la línea hay un instrumental largo: no se estira hasta la línea siguiente
+  const tras = T.fillDuration(15000, 10, pace);
+  assert.ok(tras < 4000, 'no se arrastra durante el instrumental: ' + Math.round(tras));
+  // el modo clásico sigue disponible y es más corto
+  T.setModel('clasico');
+  assert.ok(T.fillDuration(3790, unidades, pace) < lenta, 'el clásico sigue siendo el de antes');
+  T.setModel('nuevo');
 }
 
 // OffsetStore.learned
