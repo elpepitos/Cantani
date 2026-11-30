@@ -298,6 +298,7 @@ function buildReport() {
     `Pista: "${t.artist || ''}" - "${t.title || ''}" · letra: ${t.lyricsState} · fuente: ${t.lyricsSourceName || ''} · respaldo=${!!t.backup} · otra versión=${!!t.approx}`,
     `Ajustes: fuente de letras=${st.lyricsSource} · global=${st.syncOffsetMs} ms · monitor=${st.display}`,
     `Modo inteligente: ${smartMgr ? smartMgr.describe() : '?'}`,
+    (() => { const e = state.evalKaraoke; return e ? `Precisión karaoke (medida con esta canción): estimación ${e.estimado} ms (${e.nEstim} palabras) · en vivo ${e.vivo == null ? '—' : e.vivo + ' ms (' + e.nVivo + ' palabras)'}` : 'Precisión karaoke: (solo se mide en canciones con tiempo por palabra)'; })(),
     `Estabilidad: correcciones ${state.tracker.stats.corrections} · mayor ${state.tracker.stats.maxAbsMs} ms · saltos >0,5 s: ${state.tracker.stats.bigJumps} · mayor hueco ${state.gapMax || 0} ms · ajuste canción ${state.songOffsetMs} ms`,
     `Sesiones de medios que Windows ve AHORA: ${state.sessionsNow.length ? state.sessionsNow.join(' | ') : '(ninguna)'}`,
     `Reproductores vistos desde que abrió la app: ${[...state.sessionsSeen].join(' | ') || '(ninguno)'}`,
@@ -318,6 +319,7 @@ function sendDiag() {
     estimatedPositionMs: Math.round(posNow), songOffsetMs: state.songOffsetMs, globalOffsetMs: store.get().syncOffsetMs,
     lyricsState: t.lyricsState, lyricsSource: t.lyricsSourceName || '', approx: !!t.approx, lyricsDurationSec: t.lyricsDuration || 0,
     smart: smartMgr ? smartMgr.describe() : '',
+    evalKaraoke: state.evalKaraoke || null,
     lineCount: lines.length, firstLineMs: lines.length ? lines[0].t : null,
     pos: state.tracker.stats, maxGapMs: state.gapMax || 0, restarts: watcher ? watcher.restarts : 0,
     firstTextLineMs: (lines.find((l) => l.text) || {}).t ?? null
@@ -378,6 +380,7 @@ function registerIpc() {
     screen.getAllDisplays().map((d, i) => ({ index: i, label: `Pantalla ${i + 1} (${d.bounds.width}×${d.bounds.height})${d.id === screen.getPrimaryDisplay().id ? ' — principal' : ''}` }))
   );
   ipcMain.handle('report:copy', () => { const r = buildReport(); clipboard.writeText(r); return r.length; });
+  ipcMain.on('karaoke:eval', (_e, d) => { state.evalKaraoke = d || null; });
   ipcMain.handle('smart:probe', async () => {
     if (!smartMgr) return { ok: false, error: 'no disponible' };
     const r = await smartMgr.probe();

@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
   onFills: (cb) => on('fills', cb),
   onRetime: (cb) => on('retime', cb),
   onLive: (cb) => on('live', cb),
+  evalKaraoke: (d) => ipcRenderer.send('karaoke:eval', d),
   onCalibrate: (cb) => on('calibrate', cb),
   onCalibrateFirst: (cb) => on('calibrateFirst', cb),
   copyReport: () => ipcRenderer.invoke('report:copy'),

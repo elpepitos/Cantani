@@ -9,6 +9,7 @@
   let retimeList = null;        // [{t, t2, dur}] del modo inteligente
   let vivo = null;              // { t, frac, at } avance medido en vivo
   let suave = null;             // avance que se pinta, suavizado
+  let pacesLinea = [];          // ritmo por línea (para la autoevaluación)
   let els = [];                 // elementos .line
   let words = [];               // por línea: [{el, start, len}] y total de caracteres
   let songOffset = 0;           // ajuste recordado para la canción actual (ms)
@@ -80,7 +81,55 @@
     return suave.v;
   }
 
+  // ---- Autoevaluación ----
+  // En las canciones que SÍ traen el tiempo de cada palabra sabemos la respuesta correcta. Se aprovecha
+  // para puntuar en silencio los dos métodos que se usan cuando NO la tenemos (la estimación por sílabas
+  // y el seguimiento de la voz en vivo), sin cambiar nada de lo que se ve en pantalla.
+  let evalEstim = [], evalVivo = [], evalEnviado = 0;
+
+  function medir(j, pos) {
+    const info = words[j];
+    if (!info || !info.realWords || info.realWords.length < 3 || !window.api.evalKaraoke) return;
+    const T = window.LyricsTiming;
+    const l = lines[j];
+    const hueco = (lines[j + 1] ? lines[j + 1].t : l.t + 4000) - l.t;
+    if (!(hueco > 600 && hueco < 12000)) return;
+    if (!info.eval) {
+      const m = T.lineModel(info.realWords.map((w) => w.text).join(''));
+      if (m.tokens.length !== info.realWords.length) { info.eval = { skip: true }; return; }
+      const dur = T.fillDuration(hueco, m.total, pacesLinea[j] || 260);
+      info.eval = { m, dur, cruzado: new Array(info.realWords.length).fill(false) };
+      let acc = 0;                                   // la estimación predice el instante de cada palabra
+      info.realWords.forEach((w, i) => {
+        evalEstim.push(Math.abs(l.t + dur * (acc / m.total) - w.t));
+        acc += m.tokens[i].len + m.tokens[i].pause;
+      });
+      if (evalEstim.length > 600) evalEstim = evalEstim.slice(-600);
+    }
+    const E = info.eval;
+    if (E.skip) return;
+    const vf = vivo && vivo.t === l.t && Date.now() - vivo.at < 900 ? vivo.frac : null;
+    if (vf != null) {                                // el seguimiento en vivo hay que observarlo
+      let acc = 0;
+      for (let i = 0; i < info.realWords.length; i++) {
+        const inicio = acc / E.m.total;
+        acc += E.m.tokens[i].len + E.m.tokens[i].pause;
+        if (E.cruzado[i] || vf < inicio) continue;
+        E.cruzado[i] = true;
+        evalVivo.push(Math.abs(pos - info.realWords[i].t));
+      }
+      if (evalVivo.length > 600) evalVivo = evalVivo.slice(-600);
+    }
+    const ahora = Date.now();
+    if (ahora - evalEnviado > 8000 && evalEstim.length > 20) {
+      evalEnviado = ahora;
+      const med = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? Math.round(s[s.length >> 1]) : null; };
+      window.api.evalKaraoke({ estimado: med(evalEstim), vivo: med(evalVivo), nEstim: evalEstim.length, nVivo: evalVivo.length });
+    }
+  }
+
   function setLines(arr) {
+    evalEstim = []; evalVivo = []; evalEnviado = 0;
     clearTimeout(msgTimer);
     lines = window.LyricsTiming.cleanIntro(arr || []);
     linesEl.textContent = '';
@@ -90,6 +139,7 @@
     const models = lines.map((l) => (l.words ? null : T.lineModel(l.text || '♪')));
     const pace = T.tightPace(lines, models) || T.songPace(lines, models);   // ritmo medido en las líneas seguidas
     const paces = T.localPaces(lines, models, pace);
+    pacesLinea = paces;
     const learned = new Map(((track && track.fills) || []).map((f) => [f.t, f]));   // relleno aprendido por el modo inteligente
     els = lines.map((l, j) => {
       const div = document.createElement('div');
@@ -187,6 +237,7 @@
     if (info.real) {
       const lineEnd = lines[j + 1] ? lines[j + 1].t : lines[j].t + 4000;
       info.list.forEach((w, i) => setWp(w, T.realWordProgress(info.realWords, i, pos, lineEnd)));
+      medir(j, pos);        // esta canción trae los tiempos verdaderos: sirven para puntuar los dos métodos
       return;
     }
     const lead = S ? (S.fillLeadMs || 0) : 0;
