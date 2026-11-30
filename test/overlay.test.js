@@ -1,0 +1,89 @@
+// Arranca el overlay de verdad con un DOM mínimo y le da unos fotogramas.
+// Esta prueba existe porque un error dentro del bucle de dibujo congela las letras sin avisar.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+function domFalso() {
+  const crear = (tag) => {
+    const el = {
+      tagName: tag, children: [], style: { setProperty() {}, removeProperty() {}, cssText: '' },
+      classList: { _s: new Set(), add(...c) { c.forEach((x) => this._s.add(x)); }, remove(...c) { c.forEach((x) => this._s.delete(x)); }, toggle(c, v) { v ? this.add(c) : this.remove(c); }, contains(c) { return this._s.has(c); } },
+      dataset: {}, textContent: '', _html: '',
+      appendChild(c) { this.children.push(c); return c; },
+      removeChild(c) { this.children = this.children.filter((x) => x !== c); },
+      querySelector() { return null; }, querySelectorAll() { return []; },
+      addEventListener() {}, getBoundingClientRect() { return { width: 800, height: 200, top: 0, left: 0 }; },
+      setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; }, getAttribute(k) { return this[k]; },
+      insertBefore(c) { this.children.unshift(c); return c; }, remove() {}, cloneNode() { return crear(this.tagName); },
+      get innerHTML() { return this._html; }, set innerHTML(v) { this._html = v; this.children = []; },
+      get firstChild() { return this.children[0] || null; }
+    };
+    Object.defineProperty(el, 'offsetHeight', { get: () => 40 });
+    Object.defineProperty(el, 'offsetWidth', { get: () => 300 });
+    return el;
+  };
+  const porId = {};
+  ['stage', 'lines', 'msg', 'toast'].forEach((id) => { porId[id] = crear('div'); });
+  const doc = {
+    body: crear('body'), documentElement: crear('html'),
+    createElement: crear, createTextNode: (t) => ({ nodeType: 3, textContent: t }),
+    getElementById: (id) => porId[id] || null,
+    querySelector: (s) => porId[String(s).replace(/^#/, '')] || crear('div'),
+    querySelectorAll: () => [], addEventListener() {}, hidden: false
+  };
+  return { doc, porId };
+}
+
+const { doc, porId } = domFalso();
+let raf = [];
+const manejadores = {};
+const win = {
+  document: doc, performance: { now: () => Date.now() },
+  requestAnimationFrame: (fn) => { raf.push(fn); return raf.length; },
+  cancelAnimationFrame() {}, setTimeout, clearTimeout, setInterval, clearInterval, console,
+  innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1,
+  getComputedStyle: () => ({ getPropertyValue: () => '16px', fontSize: '16px' }),
+  addEventListener() {},
+  api: {
+    onTrack: (cb) => { manejadores.track = cb; }, onTiming: (cb) => { manejadores.timing = cb; },
+    onSettings: (cb) => { manejadores.settings = cb; }, onOffset: (cb) => { manejadores.offset = cb; },
+    onToast: () => {}, onFills: () => {}, onRetime: () => {}, onLive: (cb) => { manejadores.live = cb; },
+    onCalibrate: () => {}, onCalibrateFirst: () => {}, setOffset: () => {}, evalKaraoke: () => {},
+    getSettings: async () => ({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0, fillLeadMs: 0, fillScalePct: 100, float: true, blurFar: false, hAlign: 'center', vPos: 'bottom', shadow: 50, smooth: 650 })
+  }
+};
+win.window = win;
+const ctx = vm.createContext(win);
+for (const f of ['src/overlay/timing.js', 'src/overlay/overlay.js']) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx, { filename: f });
+}
+(async () => {
+const correr = (n) => { for (let i = 0; i < n; i++) { const fns = raf; raf = []; fns.forEach((fn) => fn(Date.now())); } };
+
+await new Promise((r) => setTimeout(r, 10));   // el overlay arranca tras pedir los ajustes
+assert.ok(manejadores.track && manejadores.timing && manejadores.settings, 'el overlay se registró');
+manejadores.settings({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0 });
+
+// a) letra normal (solo tiempos por línea)
+manejadores.track({ title: 'x', artist: 'y', lyricsState: 'found', lyrics: [
+  { t: 1000, text: 'primera linea de prueba' }, { t: 4000, text: 'segunda linea de prueba' }, { t: 7000, text: 'tercera linea' }] });
+correr(3);
+for (const p of [1200, 2000, 3000, 4200, 5000, 6000]) { manejadores.timing({ playing: true, positionMs: p, sampledAt: Date.now() }); correr(4); }
+assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra normal');
+
+// b) letra CON tiempos por palabra: es el camino que activa la autoevaluación
+manejadores.track({ title: 'z', artist: 'y', lyricsState: 'found', lyrics: [
+  { t: 1000, text: 'uno dos tres', words: [{ t: 1000, d: 300, text: 'uno ' }, { t: 1400, d: 300, text: 'dos ' }, { t: 1900, d: 400, text: 'tres' }] },
+  { t: 4000, text: 'cuatro cinco seis', words: [{ t: 4000, d: 300, text: 'cuatro ' }, { t: 4500, d: 300, text: 'cinco ' }, { t: 5000, d: 400, text: 'seis' }] },
+  { t: 7000, text: 'siete ocho', words: [{ t: 7000, d: 300, text: 'siete ' }, { t: 7500, d: 400, text: 'ocho' }] }] });
+correr(3);
+for (const p of [1100, 1500, 2000, 4100, 4600, 5200, 7100]) {
+  manejadores.timing({ playing: true, positionMs: p, sampledAt: Date.now() });
+  if (manejadores.live) manejadores.live({ t: p < 4000 ? 1000 : (p < 7000 ? 4000 : 7000), frac: 0.4, at: Date.now() });
+  correr(4);
+}
+assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra por palabra');
+console.log('overlay: arranca y sigue dibujando en los dos casos');
+})().catch((e) => { console.error(e); process.exit(1); });
