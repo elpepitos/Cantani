@@ -194,7 +194,23 @@
     return out.slice(k);
   }
 
-  const api = { setModel, tightPace, localPaces, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
+  /**
+   * Mezcla el avance medido en vivo con el del reloj, suavizado.
+   * `prev` es el estado anterior { t, v }; devuelve el nuevo. Nunca salta y nunca retrocede dentro
+   * de una línea: si la voz deja de detectarse, el reloj impide que el relleno se quede congelado.
+   */
+  function blendLive(prev, { lineT, live, clock, dtMs, tau = 140 }) {
+    const c = Math.min(1, Math.max(0, clock));
+    let st = prev && prev.t === lineT ? prev : { t: lineT, v: c };
+    const objetivo = Number.isFinite(live)
+      ? Math.max(0.65 * Math.min(1, Math.max(0, live)) + 0.35 * c, c * 0.55)
+      : c;
+    const k = 1 - Math.exp(-Math.max(0, Math.min(250, dtMs)) / tau);
+    const v = Math.min(1, Math.max(st.v, st.v + (objetivo - st.v) * k));
+    return { t: lineT, v };
+  }
+
+  const api = { setModel, tightPace, localPaces, blendLive, cleanIntro, syllables, pauseUnits, lineModel, wordProgress, songPace, fillDuration, realWordProgress, nearestLine, calibratedOffset };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.LyricsTiming = api;
 })(typeof window !== 'undefined' ? window : globalThis);

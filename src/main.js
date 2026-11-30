@@ -440,10 +440,10 @@ app.whenReady().then(() => {
     const gap = (j + 1 < lyr.length ? lyr[j + 1].t : lyr[j].t + 4000) - lyr[j].t;
     const frac = smartMgr.liveProgress(lyr[j].t, gap);
     if (frac == null) return;
-    if (j === ultimaLinea && Math.abs(frac - ultimoVivo) < 0.01) return;
+    if (j === ultimaLinea && Math.abs(frac - ultimoVivo) < 0.02) return;
     ultimaLinea = j; ultimoVivo = frac;
     broadcast('live', { t: lyr[j].t, frac, at: Date.now() });
-  }, 100);
+  }, 200);
 
   registerIpc();
   createOverlay();

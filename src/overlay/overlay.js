@@ -8,6 +8,7 @@
   let rawLines = [];            // la letra tal como vino de la fuente
   let retimeList = null;        // [{t, t2, dur}] del modo inteligente
   let vivo = null;              // { t, frac, at } avance medido en vivo
+  let suave = null;             // avance que se pinta, suavizado
   let els = [];                 // elementos .line
   let words = [];               // por línea: [{el, start, len}] y total de caracteres
   let songOffset = 0;           // ajuste recordado para la canción actual (ms)
@@ -68,6 +69,16 @@
 
   /** Con tiempos estimados, cada palabra se llena de golpe (0.35) en vez de arrastrarse (1). */
   function rampa() { return S && S.fillStyle === 'suave' ? 1 : 0.35; }
+
+  /** Avance que se pinta: mezcla la medida en vivo con el reloj y lo suaviza (ver timing.blendLive). */
+  function mezclaVivo(lineT, porReloj) {
+    const ahora = performance.now();
+    const dt = suave && suave.t === lineT ? ahora - (suave.at || ahora) : 0;
+    const fresco = vivo && vivo.t === lineT && Date.now() - vivo.at < 900 ? vivo.frac : null;
+    suave = T.blendLive(suave, { lineT, live: fresco, clock: porReloj, dtMs: dt });
+    suave.at = ahora;
+    return suave.v;
+  }
 
   function setLines(arr) {
     clearTimeout(msgTimer);
@@ -196,9 +207,8 @@
       for (const w of info.list) setWp(w, T.wordProgress(w, doneL, L.curve ? 1 : rampa()));
       return;
     }
-    // Si el modo inteligente está oyendo la voz, su avance manda sobre la estimación por sílabas
-    const enVivo = vivo && vivo.t === lines[j].t && Date.now() - vivo.at < 600 ? vivo.frac : null;
-    const done = (enVivo != null ? enVivo : clamp((pos + lead - lines[j].t) / (info.fillMs * scale), 0, 1)) * info.total;
+    const porReloj = clamp((pos + lead - lines[j].t) / (info.fillMs * scale), 0, 1);
+    const done = mezclaVivo(lines[j].t, porReloj) * info.total;
     for (const w of info.list) setWp(w, T.wordProgress(w, done, rampa()));
   }
 

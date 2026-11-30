@@ -27,6 +27,7 @@ class LiveFollower {
 
   reset() {
     this.niveles = [];       // [{p, db}] audio reciente, en posición de la canción
+    this._thr = null; this._thrAt = null;
     this.lines = [];
     this.idx = -1;           // línea en curso
     this.cantadoMs = 0;      // tiempo con voz acumulado en la línea en curso
@@ -59,13 +60,21 @@ class LiveFollower {
     }
   }
 
-  /** Umbral de voz adaptado al audio reciente; null si todavía hay poco. */
+  /**
+   * Umbral de voz adaptado al audio reciente; null si todavía hay poco.
+   * Se recalcula como mucho una vez por segundo: hacerlo en cada medida ordenaba miles de valores
+   * 50 veces por segundo y eso sí se notaba en equipos justos.
+   */
   umbral() {
     if (this.niveles.length < this.o.minMuestras) return null;
-    const db = this.niveles.map((x) => x.db);
-    const lo = pctl(db, this.o.thrLo), hi = pctl(db, this.o.thrHi);
-    if (hi - lo < 4) return null;                       // nivel plano: no se distingue voz de fondo
-    return lo + (hi - lo) * this.o.thrMix;
+    const ultimo = this.niveles[this.niveles.length - 1].p;
+    if (this._thrAt != null && Math.abs(ultimo - this._thrAt) < 1000) return this._thr;
+    const db = this.niveles.map((x) => x.db).sort((a, b) => a - b);
+    const en = (q) => db[Math.min(db.length - 1, Math.floor(q * db.length))];
+    const lo = en(this.o.thrLo), hi = en(this.o.thrHi);
+    this._thrAt = ultimo;
+    this._thr = (hi - lo < 4) ? null : lo + (hi - lo) * this.o.thrMix;   // nivel plano: no se distingue voz
+    return this._thr;
   }
 
   lineaEn(pos) {
