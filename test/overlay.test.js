@@ -95,5 +95,15 @@ assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra por palabra')
   assert.ok(raf.length > 0, 'el bucle sigue vivo tras un error dentro del fotograma');
   void antes;
 }
-console.log('overlay: arranca, sigue dibujando y aguanta errores');
+// d) el latido debe llegar también cuando las letras están ocultas (si no, el vigilante recarga en bucle)
+{
+  porId.stage.classList.add('hidden');
+  win.__latidos = 0;
+  await new Promise((r) => setTimeout(r, 2100));   // el latido se manda como mucho cada 2 s
+  manejadores.timing({ playing: true, positionMs: 9000, sampledAt: Date.now() });
+  correr(8);
+  assert.ok((win.__latidos || 0) > 0, 'manda señal de vida aunque las letras estén ocultas');
+  porId.stage.classList.remove('hidden');
+}
+console.log('overlay: arranca, dibuja, aguanta errores y avisa de que sigue vivo');
 })().catch((e) => { console.error(e); process.exit(1); });

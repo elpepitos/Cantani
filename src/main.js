@@ -120,9 +120,11 @@ function createOverlay() {
   overlay.loadFile(path.join(__dirname, 'overlay', 'overlay.html'));
   overlay.once('ready-to-show', () => { if (store.get().enabled) overlay.showInactive(); });
   overlay.webContents.on('did-finish-load', () => {
+    state.overlayAlive = Date.now();                       // cuenta como señal de vida: evita recargas en cadena
     send(overlay, 'settings', store.get());
     emitTrack();
     emitTiming();
+    if (state.track && state.track.retime) send(overlay, 'retime', { list: state.track.retime });
   });
 }
 
@@ -444,7 +446,9 @@ app.whenReady().then(() => {
   // Vigilante: si el overlay deja de dibujar mientras suena música, se recarga solo.
   state.overlayAlive = Date.now();
   setInterval(() => {
+    // Solo se recarga si las letras deberían estar dibujándose: con música, activadas y con letra
     if (!overlay || overlay.isDestroyed() || !state.timing || !state.timing.playing) return;
+    if (!store.get().enabled || !state.track || state.track.lyricsState !== 'found') return;
     if (Date.now() - (state.overlayAlive || 0) < 7000) return;
     state.overlayAlive = Date.now();
     state.logs.push(new Date().toISOString().slice(11, 19) + ' las letras se habían quedado paradas: recargando');
