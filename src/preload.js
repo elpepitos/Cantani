@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('api', {
   onRetime: (cb) => on('retime', cb),
   onLive: (cb) => on('live', cb),
   evalKaraoke: (d) => ipcRenderer.send('karaoke:eval', d),
+  overlayAlive: () => ipcRenderer.send('overlay:alive'),
+  overlayError: (m) => ipcRenderer.send('overlay:error', m),
   onCalibrate: (cb) => on('calibrate', cb),
   onCalibrateFirst: (cb) => on('calibrateFirst', cb),
   copyReport: () => ipcRenderer.invoke('report:copy'),

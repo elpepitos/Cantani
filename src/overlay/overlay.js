@@ -309,24 +309,32 @@
 
   let lastFrameAt = 0;
   let filled = false;   // en pausa se deja de recalcular el relleno
+  let latido = 0;
   function frame() {
-    if (stage.classList.contains('hidden')) { requestAnimationFrame(frame); return; }
-    // Modo ligero: el relleno se actualiza a ~30 fotogramas por segundo (la mitad de trabajo)
-    const tNow = performance.now();
-    if (S && S.lightMode && tNow - lastFrameAt < 30) { requestAnimationFrame(frame); return; }
-    lastFrameAt = tNow;  // oculto: nada que calcular
-    if (S && lines.length && track.lyricsState === 'found') {
-      const pos = currentPos();
-      const i = findIndex(pos);
-      if (i !== idx) {
-        idx = i;
-        filled = false;
-        styleLines();
-        recenter();
+    try {
+      if (stage.classList.contains('hidden')) { requestAnimationFrame(frame); return; }
+      // Modo ligero: el relleno se actualiza a ~30 fotogramas por segundo (la mitad de trabajo)
+      const tNow = performance.now();
+      if (S && S.lightMode && tNow - lastFrameAt < 30) { requestAnimationFrame(frame); return; }
+      lastFrameAt = tNow;  // oculto: nada que calcular
+      if (S && lines.length && track.lyricsState === 'found') {
+        const pos = currentPos();
+        const i = findIndex(pos);
+        if (i !== idx) {
+          idx = i;
+          filled = false;
+          styleLines();
+          recenter();
+        }
+        if (S.karaoke && idx >= 0 && (timing.playing || !filled)) { fillWords(idx, pos); filled = true; }
       }
-      if (S.karaoke && idx >= 0 && (timing.playing || !filled)) { fillWords(idx, pos); filled = true; }
+      requestAnimationFrame(frame);
+      if (Date.now() - latido > 2000) { latido = Date.now(); try { window.api.overlayAlive(); } catch { /* sin canal */ } }
+    } catch (err) {
+      // Un fallo dentro de un fotograma no puede dejar las letras congeladas: se avisa y se sigue
+      if (!frame._avisado) { frame._avisado = true; try { window.api.overlayError(String((err && err.stack) || err)); } catch { /* sin canal */ } }
+      requestAnimationFrame(frame);
     }
-    requestAnimationFrame(frame);
   }
 
   // ---------- eventos ----------
@@ -341,7 +349,7 @@
   }
 
   // Avance medido en vivo (modo inteligente): manda sobre la estimación mientras llegue fresco
-  window.api.onLive((d) => { vivo = d && Number.isFinite(d.frac) ? { t: d.t, frac: d.frac, at: Date.now() } : null; });
+  window.api.onLive((d) => { try { vivo = d && Number.isFinite(d.frac) ? { t: d.t, frac: d.frac, at: Date.now() } : null; } catch { vivo = null; } });
 
   window.api.onRetime((d) => {
     retimeList = (d && d.list && d.list.length) ? d.list : null;

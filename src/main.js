@@ -22,6 +22,10 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+// Interruptor de compilación: con false, Cantani no abre ninguna captura de audio ni carga nada del
+// modo inteligente. Se usa para la versión estable, que solo depende de las letras.
+const CON_AUDIO = true;
+
 let store, offsets, fills, watcher, overlay, settingsWin, tray, smartMgr;
 let quitting = false;
 
@@ -356,7 +360,7 @@ function applySmartMode(on) {
 
 // ---------- IPC ----------
 function registerIpc() {
-  ipcMain.handle('settings:get', () => store.get());
+  ipcMain.handle('settings:get', () => ({ ...store.get(), conAudio: CON_AUDIO }));
   ipcMain.handle('settings:set', (_e, patch) => {
     const before = store.get();
     const next = store.set(patch);
@@ -381,6 +385,11 @@ function registerIpc() {
   );
   ipcMain.handle('report:copy', () => { const r = buildReport(); clipboard.writeText(r); return r.length; });
   ipcMain.on('karaoke:eval', (_e, d) => { state.evalKaraoke = d || null; });
+  ipcMain.on('overlay:alive', () => { state.overlayAlive = Date.now(); });
+  ipcMain.on('overlay:error', (_e, msg) => {
+    state.logs.push(new Date().toISOString().slice(11, 19) + ' ERROR en las letras: ' + String(msg).slice(0, 400));
+    if (state.logs.length > 40) state.logs.shift();
+  });
   ipcMain.handle('smart:probe', async () => {
     if (!smartMgr) return { ok: false, error: 'no disponible' };
     const r = await smartMgr.probe();
@@ -415,7 +424,7 @@ app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'settings.json'));
   offsets = new OffsetStore(path.join(app.getPath('userData'), 'song-offsets.json'));
   fills = new OffsetStore(path.join(app.getPath('userData'), 'song-fill-scales.json'));   // duración del relleno por canción
-  smartMgr = new SmartManager({ BrowserWindow, session, desktopCapturer, ipcMain }, {
+  if (CON_AUDIO) smartMgr = new SmartManager({ BrowserWindow, session, desktopCapturer, ipcMain }, {
     dir: app.getPath('userData'),
     log: (msg) => { state.logs.push(new Date().toISOString().slice(11, 19) + ' ' + String(msg)); if (state.logs.length > 40) state.logs.shift(); },
     hasManual: (k) => offsets.has(k),
@@ -430,9 +439,19 @@ app.whenReady().then(() => {
       broadcast('toast', { text: n ? `Modo inteligente: letra ajustada a esta canción (${n} líneas)` : 'Modo inteligente: ajuste deshecho', ms: 4000 });
     }
   });
-  // Karaoke en vivo: 10 veces por segundo se manda al overlay cuánto ha cantado ya la voz de esta línea
+  // Karaoke en vivo: periódicamente se manda al overlay cuánto ha cantado ya la voz de esta línea
   let ultimoVivo = -1, ultimaLinea = -1;
+  // Vigilante: si el overlay deja de dibujar mientras suena música, se recarga solo.
+  state.overlayAlive = Date.now();
   setInterval(() => {
+    if (!overlay || overlay.isDestroyed() || !state.timing || !state.timing.playing) return;
+    if (Date.now() - (state.overlayAlive || 0) < 7000) return;
+    state.overlayAlive = Date.now();
+    state.logs.push(new Date().toISOString().slice(11, 19) + ' las letras se habían quedado paradas: recargando');
+    try { overlay.reload(); } catch { /* ya no existe */ }
+  }, 3000);
+
+  if (CON_AUDIO) setInterval(() => {
     if (!smartMgr || !store.get().smartMode || !overlay || overlay.isDestroyed()) return;
     const lyr = state.track && state.track.lyrics;
     if (!lyr || !lyr.length || !state.timing || !state.timing.playing) return;
@@ -441,7 +460,8 @@ app.whenReady().then(() => {
     for (let i = 0; i < lyr.length; i++) { if (lyr[i].t <= pos && lyr[i].text) j = i; else if (lyr[i].t > pos) break; }
     if (j < 0) return;
     const gap = (j + 1 < lyr.length ? lyr[j + 1].t : lyr[j].t + 4000) - lyr[j].t;
-    const frac = smartMgr.liveProgress(lyr[j].t, gap);
+    let frac = null;
+    try { frac = smartMgr.liveProgress(lyr[j].t, gap); } catch { frac = null; }
     if (frac == null) return;
     if (j === ultimaLinea && Math.abs(frac - ultimoVivo) < 0.02) return;
     ultimaLinea = j; ultimoVivo = frac;
@@ -461,7 +481,7 @@ app.whenReady().then(() => {
   hotkey('Control+Alt+Left', () => adjustOffset(-OFFSET_STEP));   // letras más tarde
   hotkey('Control+Alt+Down', () => adjustOffset(0, true));        // quitar el ajuste de esta canción
   hotkey('Control+Alt+PageUp', () => send(overlay, 'calibrateFirst')); // "la 1.ª línea cantada suena AHORA": arregla letras desfasadas muchos segundos
-  hotkey('Control+Alt+I', () => {          // interruptor secreto del modo inteligente (experimental)
+  if (CON_AUDIO) hotkey('Control+Alt+I', () => {          // interruptor secreto del modo inteligente (experimental)
     const on = !store.get().smartMode;
     store.set({ smartMode: on });
     applySmartMode(on);

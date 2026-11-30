@@ -16,7 +16,7 @@
       { key: 'karaoke', type: 'switch', label: 'Relleno karaoke' },
       { key: 'fillStyle', type: 'select', label: 'Relleno de las palabras', options: [['suave', 'Deslizante (como antes)'], ['palabra', 'Palabra a palabra']] },
       { key: 'karaokeModelo', type: 'select', label: 'Reparto del karaoke', options: [['nuevo', 'Relleno largo (recomendado)'], ['clasico', 'Clásico (relleno corto)']] },
-      { key: 'smartMode', type: 'switch', label: 'Modo inteligente: ajusta la sincronía escuchando la canción' },
+      { key: 'smartMode', type: 'switch', label: 'Modo inteligente: ajusta la sincronía escuchando la canción', soloConAudio: true },
       { key: 'fillLeadMs', type: 'range', label: 'Relleno: adelanto', min: -400, max: 400, step: 10, unit: ' ms' },
       { key: 'fillScalePct', type: 'range', label: 'Duración del relleno (más alto = más lento)', min: 70, max: 130, step: 1, fmt: (v) => (v > 100 ? 'más lento ' : v < 100 ? 'más rápido ' : '') + v + '%' },
       { key: 'float', type: 'switch', label: 'Línea flotante' },
@@ -203,6 +203,12 @@
     const sel = inputs.display;
     displays.forEach((d) => { const op = document.createElement('option'); op.value = d.index; op.textContent = d.label; sel.appendChild(op); });
     S = s; syncAll();
+    // La versión estable no lleva audio: se ocultan el modo inteligente y sus botones
+    if (s.conAudio === false) {
+      const esconder = (el) => { const fila = el && (el.closest ? el.closest('.row') : null) || (el && el.parentElement); if (fila) fila.style.display = 'none'; };
+      esconder(inputs.smartMode);
+      ['probeSmart', 'dumpSmart'].forEach((id) => { const b = document.getElementById(id); if (b) b.style.display = 'none'; });
+    }
     detector = st.detector;
     renderTrack({ ...st.track, songOffsetMs: st.songOffsetMs });
   })();
