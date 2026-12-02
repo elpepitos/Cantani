@@ -60,7 +60,7 @@ const win = {
     onSettings: (cb) => { manejadores.settings = cb; }, onOffset: (cb) => { manejadores.offset = cb; },
     onToast: () => {}, onFills: () => {}, onRetime: (cb) => { manejadores.retime = cb; }, onLive: (cb) => { manejadores.live = cb; },
     onCalibrate: () => {}, onCalibrateFirst: () => {}, setOffset: () => {}, evalKaraoke: () => {},
-    overlayAlive: () => { win.__latidos = (win.__latidos || 0) + 1; }, overlayError: (m) => { win.__errores = (win.__errores || 0) + 1; void m; },
+    overlayAlive: () => { win.__latidos = (win.__latidos || 0) + 1; }, overlayError: (m) => { win.__errores = (win.__errores || 0) + 1; (win.__errMsgs = win.__errMsgs || []).push(String(m)); },
     getSettings: async () => ({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0, fillLeadMs: 0, fillScalePct: 100, float: true, blurFar: false, hAlign: 'center', vPos: 'bottom', shadow: 50, smooth: 650 })
   }
 };
@@ -106,6 +106,9 @@ for (const p of [1100, 1500, 2000, 4100, 4600, 5200, 7100]) {
   correr(4);
 }
 assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra por palabra');
+// Hasta aquí todo ha sido reproducción normal: no puede haber saltado ni un error.
+// (el bucle lleva try/catch, así que sin esta comprobación un fallo pasa desapercibido)
+assert.deepStrictEqual(win.__errMsgs || [], [], 'reproducción normal sin errores en el bucle');
 // c) aunque algo falle dentro de un fotograma, el bucle NO puede detenerse
 {
   const antes = raf.length;

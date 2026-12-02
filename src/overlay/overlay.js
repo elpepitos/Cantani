@@ -21,6 +21,12 @@
 
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+  // timing.js se carga antes que este archivo (ver overlay.html), así que aquí ya existe.
+  // Está declarado UNA vez para todo el archivo: antes cada función se lo declaraba por su
+  // cuenta y mezclaVivo() se quedó sin declararlo, así que reventaba en cada fotograma y el
+  // relleno del karaoke no llegaba a pintarse nunca.
+  const T = window.LyricsTiming;
+
   function hexToRgba(hex, a) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
     if (!m) return `rgba(255,255,255,${a})`;
