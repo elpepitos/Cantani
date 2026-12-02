@@ -18,13 +18,23 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 // Tope de memoria de JavaScript (la app es pequeña): el recolector trabaja antes y ocupa menos
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=96');
 
+/**
+ * Canal de la compilación.
+ *  - 'estable': la app de siempre. No abre ninguna captura de audio ni carga el modo inteligente.
+ *  - 'pruebas': programa APARTE, con otro nombre y otra carpeta de datos, para probar cosas nuevas
+ *    sin tocar la app estable. Las dos pueden convivir e incluso estar abiertas a la vez.
+ */
+const CANAL = 'estable';   // en el repositorio queda el canal estable por defecto
+const CON_AUDIO = CANAL === 'pruebas';
+
+if (CANAL === 'pruebas') {
+  app.setName('Cantani Pruebas');
+  try { app.setPath('userData', path.join(app.getPath('appData'), 'cantani-pruebas')); } catch { /* sin permisos */ }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
-
-// Interruptor de compilación: con false, Cantani no abre ninguna captura de audio ni carga nada del
-// modo inteligente. Se usa para la versión estable, que solo depende de las letras.
-const CON_AUDIO = true;
 
 let store, offsets, fills, watcher, overlay, settingsWin, tray, smartMgr;
 let quitting = false;
@@ -154,7 +164,7 @@ function moveOverlayToDisplay() {
 function createSettings() {
   settingsWin = new BrowserWindow({
     width: 900, height: 720, minWidth: 780, minHeight: 560, show: false,
-    backgroundColor: '#0e1014', title: 'Lyrics Overlay — Ajustes', autoHideMenuBar: true,
+    backgroundColor: '#0e1014', title: CANAL === 'pruebas' ? 'Cantani PRUEBAS — Ajustes' : 'Cantani — Ajustes', autoHideMenuBar: true,
     webPreferences: { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, spellcheck: false }
   });
   settingsWin.removeMenu();
@@ -178,7 +188,7 @@ function setEnabled(on) {
 function createTray() {
   const img = nativeImage.createFromPath(path.join(__dirname, '..', 'assets', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(img);
-  tray.setToolTip('Lyrics Overlay');
+  tray.setToolTip(CANAL === 'pruebas' ? 'Cantani PRUEBAS (versión de pruebas)' : 'Cantani');
   const rebuild = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Ajustes…', click: openSettings },
     { label: store.get().enabled ? 'Ocultar letras  (Ctrl+Alt+L)' : 'Mostrar letras  (Ctrl+Alt+L)', click: () => { setEnabled(!store.get().enabled); rebuild(); } },
