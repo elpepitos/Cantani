@@ -322,7 +322,9 @@
       lastFrameAt = tNow;  // oculto: nada que calcular
       if (S && lines.length && track.lyricsState === 'found') {
         const pos = currentPos();
-        const i = findIndex(pos);
+        let i = findIndex(pos);
+        // Red de seguridad: si la letra tiene tiempos imposibles, se usa el orden de las líneas
+        if (i < 0 && lines.length && pos > lines[0].t - 1000 && !Number.isFinite(lines[0].t)) i = 0;
         if (i !== idx) {
           idx = i;
           filled = false;
@@ -343,10 +345,13 @@
   /** Coloca cada línea donde el modo inteligente midió que empieza la voz (y con su duración medida). */
   function applyRetime(arr) {
     if (!retimeList || !retimeList.length || !arr || !arr.length) return arr;
-    const m = new Map(retimeList.map((r) => [r.t, r]));
+    // Solo se aceptan tiempos válidos: con un NaN dentro, la búsqueda de la línea actual no encontraba
+    // ninguna y la letra se quedaba sin marcar (visible pero nunca en blanco).
+    const m = new Map(retimeList.filter((r) => r && Number.isFinite(r.t) && Number.isFinite(r.t2) && r.t2 >= 0).map((r) => [r.t, r]));
+    if (!m.size) return arr;
     return arr.map((l) => {
       const r = m.get(l.t);
-      return r ? { ...l, t: r.t2, _dur: r.dur || 0, _curve: r.curve || null } : l;
+      return r ? { ...l, t: r.t2, _dur: Number.isFinite(r.dur) ? r.dur : 0, _curve: Array.isArray(r.curve) ? r.curve : null } : l;
     }).sort((a, b) => a.t - b.t);
   }
 

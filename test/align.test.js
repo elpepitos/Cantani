@@ -81,6 +81,24 @@ console.log('alineación por voz: OK (' + (casos.length * 3) + ' canciones + 4 t
   assert.strictEqual(m.total, m.tokens.reduce((s, t) => s + t.len + t.pause, 0));
 }
 
+// La recolocación nunca debe producir tiempos inválidos (un NaN dejaba la letra sin marcar)
+{
+  const lineas = [{ t: 0, text: 'a' }, { t: 2000, text: 'b' }, { t: 4000, text: 'c' }, { t: 6000, text: 'd' }];
+  const casos = [
+    { matched: [{ t: 0, s: 500, e: 1500 }, { t: 0, s: 600, e: 1600 }] },          // dos con el mismo tiempo
+    { matched: [{ t: 2000, s: 2500, e: 3500 }] },                                  // una sola referencia
+    { matched: [{ t: 0, s: NaN, e: 1000 }, { t: 4000, s: 4500, e: 5200 }] },       // un dato corrupto
+    { matched: [] }                                                                // sin nada
+  ];
+  for (const c of casos) {
+    const r = A.retime(c, lineas);
+    r.forEach((x) => {
+      assert.ok(Number.isFinite(x.t2) && x.t2 >= 0, 'tiempo válido: ' + JSON.stringify(x));
+      assert.ok(Number.isFinite(x.dur) && x.dur >= 0, 'duración válida: ' + JSON.stringify(x));
+    });
+  }
+}
+
 console.log('curva de voz y modelo de sílabas: OK');
 
 // Equipos donde "banda" y "total" salen casi iguales (la pista de presencia no sirve):

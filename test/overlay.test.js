@@ -10,7 +10,7 @@ function domFalso() {
     const el = {
       tagName: tag, children: [], style: { setProperty() {}, removeProperty() {}, cssText: '' },
       classList: { _s: new Set(), add(...c) { c.forEach((x) => this._s.add(x)); }, remove(...c) { c.forEach((x) => this._s.delete(x)); }, toggle(c, v) { v ? this.add(c) : this.remove(c); }, contains(c) { return this._s.has(c); } },
-      dataset: {}, textContent: '', _html: '',
+      dataset: {}, _text: '', _html: '',
       appendChild(c) { this.children.push(c); return c; },
       removeChild(c) { this.children = this.children.filter((x) => x !== c); },
       querySelector() { return null; }, querySelectorAll() { return []; },
@@ -18,6 +18,8 @@ function domFalso() {
       setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; }, getAttribute(k) { return this[k]; },
       insertBefore(c) { this.children.unshift(c); return c; }, remove() {}, cloneNode() { return crear(this.tagName); },
       get innerHTML() { return this._html; }, set innerHTML(v) { this._html = v; this.children = []; },
+      // como en un navegador: asignar textContent borra los hijos
+      get textContent() { return this._text; }, set textContent(v) { this._text = String(v); this.children = []; },
       get firstChild() { return this.children[0] || null; }
     };
     Object.defineProperty(el, 'offsetHeight', { get: () => 40 });
@@ -49,7 +51,7 @@ const win = {
   api: {
     onTrack: (cb) => { manejadores.track = cb; }, onTiming: (cb) => { manejadores.timing = cb; },
     onSettings: (cb) => { manejadores.settings = cb; }, onOffset: (cb) => { manejadores.offset = cb; },
-    onToast: () => {}, onFills: () => {}, onRetime: () => {}, onLive: (cb) => { manejadores.live = cb; },
+    onToast: () => {}, onFills: () => {}, onRetime: (cb) => { manejadores.retime = cb; }, onLive: (cb) => { manejadores.live = cb; },
     onCalibrate: () => {}, onCalibrateFirst: () => {}, setOffset: () => {}, evalKaraoke: () => {},
     overlayAlive: () => { win.__latidos = (win.__latidos || 0) + 1; }, overlayError: (m) => { win.__errores = (win.__errores || 0) + 1; void m; },
     getSettings: async () => ({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0, fillLeadMs: 0, fillScalePct: 100, float: true, blurFar: false, hAlign: 'center', vPos: 'bottom', shadow: 50, smooth: 650 })
@@ -68,14 +70,25 @@ assert.ok(manejadores.track && manejadores.timing && manejadores.settings, 'el o
 manejadores.settings({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0 });
 
 // a) letra normal (solo tiempos por línea)
-manejadores.track({ title: 'x', artist: 'y', lyricsState: 'found', lyrics: [
+manejadores.track({ active: true, title: 'x', artist: 'y', lyricsState: 'found', lyrics: [
   { t: 1000, text: 'primera linea de prueba' }, { t: 4000, text: 'segunda linea de prueba' }, { t: 7000, text: 'tercera linea' }] });
 correr(3);
 for (const p of [1200, 2000, 3000, 4200, 5000, 6000]) { manejadores.timing({ playing: true, positionMs: p, sampledAt: Date.now() }); correr(4); }
 assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra normal');
+// y la línea que toca debe quedar marcada como activa (la letra blanca)
+{
+  const stage = porId.lines;
+  const activas = () => stage.children.filter((e) => e.classList.contains('active'));
+  manejadores.timing({ playing: true, positionMs: 1500, sampledAt: Date.now() }); correr(4);
+  assert.strictEqual(activas().length, 1, 'hay exactamente una línea activa a los 1,5 s');
+  manejadores.timing({ playing: true, positionMs: 4500, sampledAt: Date.now() }); correr(4);
+  assert.strictEqual(activas().length, 1, 'sigue habiendo una activa al pasar a la segunda línea');
+  const rellenos = activas()[0].children.length;
+  assert.ok(rellenos > 0, 'la línea activa tiene palabras dibujadas');
+}
 
 // b) letra CON tiempos por palabra: es el camino que activa la autoevaluación
-manejadores.track({ title: 'z', artist: 'y', lyricsState: 'found', lyrics: [
+manejadores.track({ active: true, title: 'z', artist: 'y', lyricsState: 'found', lyrics: [
   { t: 1000, text: 'uno dos tres', words: [{ t: 1000, d: 300, text: 'uno ' }, { t: 1400, d: 300, text: 'dos ' }, { t: 1900, d: 400, text: 'tres' }] },
   { t: 4000, text: 'cuatro cinco seis', words: [{ t: 4000, d: 300, text: 'cuatro ' }, { t: 4500, d: 300, text: 'cinco ' }, { t: 5000, d: 400, text: 'seis' }] },
   { t: 7000, text: 'siete ocho', words: [{ t: 7000, d: 300, text: 'siete ' }, { t: 7500, d: 400, text: 'ocho' }] }] });
@@ -105,5 +118,24 @@ assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra por palabra')
   assert.ok((win.__latidos || 0) > 0, 'manda señal de vida aunque las letras estén ocultas');
   porId.stage.classList.remove('hidden');
 }
-console.log('overlay: arranca, dibuja, aguanta errores y avisa de que sigue vivo');
+// e) con la letra RECOLOCADA por el modo inteligente, la línea activa debe seguir marcándose
+{
+  const stage = porId.lines;
+  const activas = () => stage.children.filter((e) => e.classList.contains('active'));
+  manejadores.track({ active: true, title: 'r', artist: 'y', lyricsState: 'found', lyrics: [
+    { t: 1000, text: 'una linea' }, { t: 4000, text: 'otra linea' }, { t: 7000, text: 'tercera linea' }] });
+  correr(3);
+  manejadores.retime({ list: [{ t: 1000, t2: 1500, dur: 1200, medido: true }, { t: 4000, t2: 4600, dur: 1500, medido: true }, { t: 7000, t2: 7200, dur: 900, medido: true }] });
+  correr(3);
+  manejadores.timing({ playing: true, positionMs: 5000, sampledAt: Date.now() });
+  correr(5);
+  assert.strictEqual(activas().length, 1, 'con letra recolocada sigue habiendo una línea activa');
+  // y si la recolocación llega con datos inservibles, no debe dejar la letra sin activar
+  manejadores.retime({ list: [{ t: 1000, t2: NaN, dur: 0 }, { t: 4000, t2: undefined, dur: 0 }] });
+  correr(3);
+  manejadores.timing({ playing: true, positionMs: 5200, sampledAt: Date.now() });
+  correr(5);
+  assert.strictEqual(activas().length, 1, 'una recolocación con datos corruptos no apaga la línea activa');
+}
+console.log('overlay: arranca, dibuja, marca la línea activa y aguanta errores');
 })().catch((e) => { console.error(e); process.exit(1); });

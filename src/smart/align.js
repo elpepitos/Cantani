@@ -332,17 +332,25 @@ function retime(res, lines) {
   if (!res || !res.matched || !res.matched.length) return [];
   const sung = lines.filter((l) => l && l.text && /[\p{L}\p{N}]/u.test(l.text));
   const byT = new Map(res.matched.map((m) => [m.t, m]));
-  const pts = res.matched.map((m) => ({ t: m.t, off: m.t - m.s }));          // off = letra - audio
+  // Puntos de referencia, sin repetidos: dos con el mismo tiempo harían una división por cero
+  const pts = [];
+  for (const m of res.matched) {
+    if (!Number.isFinite(m.t) || !Number.isFinite(m.s)) continue;
+    if (pts.length && pts[pts.length - 1].t === m.t) continue;
+    pts.push({ t: m.t, off: m.t - m.s });                                   // off = letra - audio
+  }
+  if (!pts.length) return [];
   const out = [];
   for (const l of sung) {
     const m = byT.get(l.t);
-    if (m) { out.push({ t: l.t, t2: Math.round(m.s), dur: Math.round(m.e - m.s), medido: true }); continue; }
+    if (m && Number.isFinite(m.s)) { out.push({ t: l.t, t2: Math.round(m.s), dur: Math.max(0, Math.round(m.e - m.s)), medido: true }); continue; }
     let a = null, b = null;
     for (const p of pts) { if (p.t <= l.t) a = p; else { b = p; break; } }
     let off;
-    if (a && b) off = a.off + ((b.off - a.off) * (l.t - a.t)) / (b.t - a.t);
+    if (a && b && b.t !== a.t) off = a.off + ((b.off - a.off) * (l.t - a.t)) / (b.t - a.t);
     else off = (a || b).off;
-    out.push({ t: l.t, t2: Math.round(l.t - off), dur: 0, medido: false });
+    const t2 = Math.round(l.t - off);
+    if (Number.isFinite(t2) && t2 >= 0) out.push({ t: l.t, t2, dur: 0, medido: false });
   }
   return out;
 }
