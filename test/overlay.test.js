@@ -8,7 +8,14 @@ const vm = require('vm');
 function domFalso() {
   const crear = (tag) => {
     const el = {
-      tagName: tag, children: [], style: { setProperty() {}, removeProperty() {}, cssText: '' },
+      tagName: tag, children: [],
+      style: {
+        _props: {},
+        setProperty(k, v) { this._props[k] = v; },
+        removeProperty(k) { delete this._props[k]; },
+        getPropertyValue(k) { return this._props[k] || ''; },
+        cssText: ''
+      },
       classList: { _s: new Set(), add(...c) { c.forEach((x) => this._s.add(x)); }, remove(...c) { c.forEach((x) => this._s.delete(x)); }, toggle(c, v) { v ? this.add(c) : this.remove(c); }, contains(c) { return this._s.has(c); } },
       dataset: {}, _text: '', _html: '',
       appendChild(c) { this.children.push(c); return c; },
@@ -136,6 +143,27 @@ assert.ok(raf.length > 0, 'el bucle de dibujo sigue vivo con letra por palabra')
   manejadores.timing({ playing: true, positionMs: 5200, sampledAt: Date.now() });
   correr(5);
   assert.strictEqual(activas().length, 1, 'una recolocación con datos corruptos no apaga la línea activa');
+}
+// f) la parte ya cantada tiene que notarse distinta de la que falta, incluso si alguien pone
+// el mismo color en "Color activo" y "Color resto" (o deja los dos en blanco, que es lo de fábrica):
+// antes solo se bajaba la opacidad del mismo color, así que las dos partes quedaban casi iguales.
+{
+  const parse = (css) => {
+    const h = /^#?([0-9a-f]{6})$/i.exec((css || '').trim());
+    if (h) { const n = parseInt(h[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+    const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(css || '');
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  for (const color of ['#ffffff', '#ff2bd6']) {
+    manejadores.settings({ karaoke: true, lightMode: false, fillStyle: 'suave', karaokeModelo: 'nuevo', linesVisible: 3, fontSize: 30, glow: 8, syncOffsetMs: 0, activeColor: color, dimColor: color });
+    correr(2);
+    const activo = parse(doc.documentElement.style.getPropertyValue('--active'))
+      , sinCantar = parse(doc.documentElement.style.getPropertyValue('--unfilled'));
+    assert.ok(sinCantar, `--unfilled se definió con color ${color}`);
+    const brilloActivo = activo ? (activo[0] + activo[1] + activo[2]) / 3 : 255;
+    const brilloSinCantar = (sinCantar[0] + sinCantar[1] + sinCantar[2]) / 3;
+    assert.ok(brilloSinCantar < brilloActivo - 60, `lo no cantado (${sinCantar}) debe verse claramente más oscuro que lo ya cantado, con color ${color}`);
+  }
 }
 console.log('overlay: arranca, dibuja, marca la línea activa y aguanta errores');
 })().catch((e) => { console.error(e); process.exit(1); });

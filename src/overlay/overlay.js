@@ -28,6 +28,22 @@
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
 
+  // Color de la parte de la línea activa que TODAVÍA no se ha cantado.
+  // No basta con bajar la opacidad del "color resto": si alguien elige el mismo color
+  // para "activo" y "resto" (o deja los dos en blanco, que es lo que trae la app de fábrica),
+  // una palabra ya cantada y una que no se ha cantado quedan del mismo color y casi nadie
+  // nota el relleno. Por eso aquí se oscurece de verdad hacia el negro, no solo se aclara
+  // la opacidad: así la parte cantada siempre resalta sobre la que falta, sea cual sea el color elegido.
+  function colorSinCantar(hex, cantidad = 0.6, alpha = 0.55) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return `rgba(120,120,120,${alpha})`;
+    const n = parseInt(m[1], 16);
+    const r = Math.round(((n >> 16) & 255) * (1 - cantidad));
+    const g = Math.round(((n >> 8) & 255) * (1 - cantidad));
+    const b = Math.round((n & 255) * (1 - cantidad));
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
   // ---------- ajustes -> CSS ----------
   function applySettings(s) {
     if (window.LyricsTiming && s) window.LyricsTiming.setModel(s.karaokeModelo);
@@ -37,7 +53,7 @@
     root.style.setProperty('--fw', s.fontWeight);
     root.style.setProperty('--active', s.activeColor);
     root.style.setProperty('--dim', s.dimColor);
-    root.style.setProperty('--unfilled', hexToRgba(s.dimColor, 0.5));
+    root.style.setProperty('--unfilled', colorSinCantar(s.dimColor));
     root.style.setProperty('--glowc', s.activeColor);
     root.style.setProperty('--glow-px', s.glow + 'px');
     root.style.setProperty('--shadow', s.shadow);
